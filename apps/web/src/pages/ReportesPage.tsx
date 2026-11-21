@@ -32,6 +32,7 @@ import {
   updateSavedReport,
   type ReportScopeRequest,
 } from "../api/reports";
+import { aiKeys, getAiStatus } from "../api/ai";
 import { areaKeys, listAreaMembers, listAreas } from "../api/tickets";
 import { useAuth } from "../auth/AuthContext";
 import { PageHeader } from "../components/PageHeader";
@@ -40,6 +41,7 @@ import { ActionAnchor } from "../components/ActionButton";
 import { ChevronDownIcon, DownloadIcon, ChartIcon, PlusIcon, XIcon } from "../components/icons";
 import { TicketsOfPeriod } from "./reportes/TicketsOfPeriod";
 import { WidgetCard } from "./reportes/WidgetCard";
+import { ReportPrompt } from "./reportes/ReportPrompt";
 import { WidgetEditor } from "./reportes/WidgetEditor";
 import { WorkOrdersOfPeriod, type WorkOrderListFilters } from "./reportes/WorkOrdersOfPeriod";
 import { allOf, oneOf } from "../lib/oneOf";
@@ -110,6 +112,8 @@ export default function ReportesPage() {
 
   const catalog = useQuery({ queryKey: reportKeys.catalog(), queryFn: getReportCatalog });
   const saved = useQuery({ queryKey: reportKeys.saved(), queryFn: listSavedReports });
+  const ai = useQuery({ queryKey: aiKeys.status, queryFn: getAiStatus, staleTime: 60_000 });
+  const aiDrafts = Boolean(ai.data?.configured && ai.data.enabled.reportDraft);
 
   useEffect(() => {
     try {
@@ -134,6 +138,7 @@ export default function ReportesPage() {
   }, [catalog.data, railSource]);
 
   const draft = edited ?? fallback;
+  const reportsRailOpen = railOpen || !draft;
 
   /** Un lienzo vacío toma el módulo del panel: "Nuevo reporte" desde mantenimiento empieza uno de mantenimiento. */
   const draftSource: ReportSource =
@@ -310,6 +315,19 @@ export default function ReportesPage() {
           Se repliega para dar todo el ancho y no se imprime. */}
       <div className="flex flex-col items-start gap-5 xl:flex-row">
         <div className="w-full min-w-0 flex-1">
+          {aiDrafts && !editing &&  (
+            <ReportPrompt
+              onDraft={(result) => {
+                // Se abre como un reporte nuevo sin guardar, con las listas sin filtros.
+                setDraft({ ...result, dirty: true });
+                setTicketFilters({});
+                setWorkOrderFilters({});
+                setRailSource(null);
+                setError(null);
+                closeRailIfStacked();
+              }}
+            />
+          )}
           {draft && (
             <>
           {/* ── Barra de acciones del reporte (spec §7.8.2) ── */}
@@ -472,7 +490,7 @@ export default function ReportesPage() {
         {/* El interruptor del panel vive en la barra del reporte; sin reporte abierto
             el panel se queda puesto para que la página ofrezca algo. */}
         <ReportsRail
-          open={railOpen || !draft}
+          open={reportsRailOpen}
           onToggle={() => setRailOpen((value) => !value)}
           tab={railTab ?? ((saved.data?.length ?? 0) > 0 ? "saved" : "templates")}
           onTabChange={setRailTab}

@@ -50,6 +50,8 @@ export const aiFeatures = z.object({
   replacementAdvice: z.boolean(),
   /** Estimación del costo de una reparación en la orden correctiva. */
   repairEstimate: z.boolean(),
+  /** Armar un reporte a partir de lo que la persona describe. */
+  reportDraft: z.boolean(),
 });
 export type AiFeatures = z.infer<typeof aiFeatures>;
 
@@ -111,6 +113,7 @@ export const DEFAULT_SETTINGS: Settings = {
     detectIncidents: true,
     replacementAdvice: true,
     repairEstimate: true,
+    reportDraft: true,
   },
   incidentDetection: { windowHours: 48, minConfidence: 0.6, minTickets: 3 },
   reportLimits: { maxSavedReports: 20, maxWidgetsPerReport: 12 },

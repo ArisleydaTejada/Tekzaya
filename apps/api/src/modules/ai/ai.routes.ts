@@ -6,8 +6,10 @@ import {
   isAdmin,
   isAreaMember,
   isSupervisorOf,
+  reportDraftInput,
   suggestAreaInput,
   type AutocompleteInput,
+  type ReportDraftInput,
   type SuggestAreaInput,
 } from "@tekzaya/shared";
 import { Router } from "express";
@@ -23,6 +25,7 @@ import {
 } from "../tickets/ticket.access";
 import { loadVisibleWorkOrder } from "../workOrders/workOrder.access";
 import { repairEstimate, replacementAdvice } from "./ai.maintenance";
+import { draftReport } from "./ai.reports";
 import {
   aiStatus,
   autocomplete,
@@ -183,6 +186,18 @@ router.post("/ai/work-orders/:id/estimate", async (req, res) => {
     throw new AppError(409, "not_estimable", "Solo se estima el costo de una orden correctiva abierta");
   }
   res.json(await repairEstimate(order));
+});
+
+// ── Reportes a partir de una descripción ─────────────────────
+
+/**
+ * Devuelve un borrador del constructor, nunca datos: las gráficas se calculan
+ * después con `/reports/query`. Cualquiera que entra en Reportes puede pedirlo,
+ * porque el borrador sale de su propio catálogo.
+ */
+router.post("/ai/reports/draft", validateBody(reportDraftInput), async (req, res) => {
+  const input = req.body as ReportDraftInput;
+  res.json(await draftReport(res.locals.actor, input.prompt));
 });
 
 export default router;
