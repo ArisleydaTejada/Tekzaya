@@ -984,18 +984,25 @@ export async function seedMaintenance(
 
     const difference = part.finalStock - stock;
     if (difference !== 0) {
+      // El conteo va después del último movimiento: si una reposición llegara
+      // más tarde, el libro pasaría por negativo antes de recibirla.
+      const lastAt = Math.max(
+        ...movements.filter((movement) => movement.partId === part._id).map((movement) => (movement.at as Date).getTime()),
+      );
+      const countedAt = new Date(Math.min(now.getTime(), Math.max(now.getTime() - 3 * DAY_MS, lastAt + 60 * 60 * 1000)));
+
       movements.push({
         partId: part._id,
         kind: "adjust",
         qty: difference,
         unitCost: avg || price,
         actorId: supervisor,
-        at: new Date(now.getTime() - 3 * DAY_MS),
+        at: countedAt,
         reason: difference < 0 ? "Conteo físico: faltante" : "Conteo físico: sobrante",
       });
       const before = stock;
       stock = part.finalStock;
-      track(before, new Date(now.getTime() - 3 * DAY_MS));
+      track(before, countedAt);
     }
 
     partDocs.push({

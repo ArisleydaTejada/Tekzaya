@@ -1,7 +1,7 @@
 import type { ReportDraftResponse } from "@tekzaya/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { z } from "zod";
-import { Settings, SETTINGS_ID } from "../../models/support.models";
+import { Settings, settingsId } from "../../models/support.models";
 import { connect, disconnect, loginAs, resetDatabase, type Fixture } from "../../test/fixtures";
 import { invalidateSettingsCache } from "../settings/settings.service";
 import { clearCache, resetRateLimits } from "./ai.cache";
@@ -69,7 +69,7 @@ describe("reportes a partir de una descripción", () => {
   it("apagada en Administración, tampoco llama al modelo", async () => {
     const stub = new StubAiProvider(marchReply);
     setAiProvider(stub);
-    await Settings.updateOne({ _id: SETTINGS_ID }, { $set: { "aiEnabled.reportDraft": false } });
+    await Settings.updateOne({ _id: settingsId() }, { $set: { "aiEnabled.reportDraft": false } });
     invalidateSettingsCache();
 
     const { body } = await draftAs(fixture.users.supIt.email, "tickets creados en marzo");

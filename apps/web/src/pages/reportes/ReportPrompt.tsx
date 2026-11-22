@@ -28,6 +28,7 @@ export function ReportPrompt({
     onSuccess: (result) => {
       if (!result.draft) {
         setMessage(MISS_MESSAGE[result.reason ?? "not_understood"]);
+
         return;
       }
 

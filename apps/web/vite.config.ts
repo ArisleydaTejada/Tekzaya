@@ -15,6 +15,7 @@ function forwardTenant(
   req: { headers: { host?: string } },
 ) {
   const sub = req.headers.host?.split(':')[0]?.match(/^([a-z0-9-]+)\.localhost$/i)?.[1]
+
   if (sub) proxyReq.setHeader('X-Tenant', sub.toLowerCase())
 }
 
