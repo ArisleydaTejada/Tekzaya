@@ -16,6 +16,9 @@ import healthRoutes from "./modules/health/health.routes";
 import demoRoutes from "./modules/demo/demo.routes";
 import avatarRoutes from "./modules/me/avatar.routes";
 import billingRoutes from "./modules/billing/billing.routes";
+import { accessRouter, brandingRouter } from "./modules/access/access.routes";
+import onboardingRoutes from "./modules/onboarding/onboarding.routes";
+import publicRoutes from "./modules/signup/public.routes";
 import meRoutes from "./modules/me/me.routes";
 import notificationsRoutes from "./modules/notifications/notifications.routes";
 import reportsRoutes from "./modules/reports/reports.routes";
@@ -41,11 +44,15 @@ export function createApp() {
   app.use("/api/v1", healthRoutes);
   // La página pública pide demos sin sesión ni empresa: es de la plataforma.
   app.use("/api/v1", demoRoutes);
+  // Registro y búsqueda de espacios (plan SaaS F3): de la plataforma, sin empresa.
+  app.use("/api/v1", publicRoutes);
 
   // De aquí en adelante todo es de una empresa: se averigua cuál y se abre su
   // contexto antes que nada, también antes de iniciar sesión (plan SaaS §3.2).
   app.use("/api/v1", resolveTenant);
   app.use("/api/v1", authRoutes);
+  // El logo lo pide la pantalla de login, antes de que haya sesión.
+  app.use("/api/v1", brandingRouter);
 
   // Todo lo que va debajo exige sesión; la autorización fina la aplica cada ruta.
   app.use("/api/v1", requireAuth, meRoutes);
@@ -69,6 +76,8 @@ export function createApp() {
   app.use("/api/v1", requireAuth, plansRoutes);
   app.use("/api/v1", requireAuth, maintenanceRoutes);
   app.use("/api/v1", requireAuth, billingRoutes);
+  app.use("/api/v1", requireAuth, accessRouter);
+  app.use("/api/v1", requireAuth, onboardingRoutes);
 
   app.use(notFound);
   app.use(errorHandler);

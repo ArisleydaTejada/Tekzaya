@@ -1,7 +1,7 @@
 import { canManageUsers, type Actor } from "@tekzaya/shared";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { User } from "../models/user.model";
-import { ACCESS_COOKIE, verifyAccessToken, WrongTenantError } from "../modules/auth/tokens";
+import { ACCESS_COOKIE, isCurrentSession, verifyAccessToken, WrongTenantError, type TokenPayload } from "../modules/auth/tokens";
 import { AppError } from "./errors";
 
 declare global {
@@ -28,9 +28,9 @@ export const requireAuth: RequestHandler = (req: Request, res: Response, next: N
     return;
   }
 
-  let userId: string;
+  let payload: TokenPayload;
   try {
-    userId = verifyAccessToken(token).sub;
+    payload = verifyAccessToken(token);
   } catch (error) {
     next(
       error instanceof WrongTenantError
@@ -40,11 +40,16 @@ export const requireAuth: RequestHandler = (req: Request, res: Response, next: N
     return;
   }
 
-  void User.findById(userId)
+  void User.findById(payload.sub)
     .lean()
     .then((user) => {
       if (!user || user.status !== "active") {
         next(new AppError(401, "account_disabled", "Tu cuenta no está activa"));
+        return;
+      }
+      // La contraseña cambió desde que se abrió esta sesión (plan SaaS §5.3).
+      if (!isCurrentSession(payload, user)) {
+        next(new AppError(401, "session_expired", "Tu sesión se cerró: vuelve a entrar"));
         return;
       }
       res.locals.actor = {

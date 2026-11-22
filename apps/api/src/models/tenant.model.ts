@@ -16,6 +16,8 @@ const tenantSchema = new Schema(
     limitsOverride: { type: Schema.Types.Mixed },
     branding: {
       logoUrl: { type: String },
+      /** Archivo del logo en `uploads/<tenantId>/branding/`; se sirve sin sesión en el login. */
+      logoKey: { type: String },
       primaryColor: { type: String },
       loginMessage: { type: String },
     },
@@ -23,7 +25,24 @@ const tenantSchema = new Schema(
       password: { type: Boolean, default: true },
       google: { type: Boolean, default: true },
       allowedDomains: { type: [String], default: [] },
+      /** Quien entra con Google y un dominio permitido se crea como solicitante (F3, §5.2). */
+      autoProvision: { type: Boolean, default: false },
+      passwordMinLength: { type: Number, default: 10 },
+      /** `null` = la contraseña no caduca. */
+      passwordMaxAgeDays: { type: Number, default: null },
       ssoConfigId: { type: Schema.Types.ObjectId },
+    },
+    /** Asistente de bienvenida (F3, §5.4). */
+    onboarding: {
+      /** Solo las empresas que nacen del registro pasan por el asistente. */
+      startedAt: { type: Date },
+      completedAt: { type: Date },
+      /** Lo que sembró "datos de ejemplo", para poder borrarlo sin tocar nada más. */
+      sample: {
+        tickets: { type: [Schema.Types.ObjectId], default: undefined },
+        assets: { type: [Schema.Types.ObjectId], default: undefined },
+        plans: { type: [Schema.Types.ObjectId], default: undefined },
+      },
     },
     locale: { type: String, default: "es" },
     /** Zona IANA; es el valor inicial de la jornada laboral de la empresa. */

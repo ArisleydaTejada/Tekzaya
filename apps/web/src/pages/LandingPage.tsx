@@ -113,6 +113,13 @@ function Header({ onDemo }: { onDemo: () => void }) {
           >
             Iniciar sesión
           </Link>
+          {/* Plan SaaS F3: el registro de empresas, con 14 días de prueba. */}
+          <Link
+            to="/registro"
+            className="hidden min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-accent-ink transition-colors hover:bg-[var(--content-surface)] sm:inline-flex"
+          >
+            Prueba 14 días gratis
+          </Link>
           {/* En móvil el botón vive dentro del menú: en la barra no cabe en una línea. */}
           <div className="hidden sm:block">
             <button type="button" onClick={onDemo} className={primaryButton}>
@@ -152,6 +159,14 @@ function Header({ onDemo }: { onDemo: () => void }) {
                 className="flex min-h-11 items-center rounded-md px-2 text-base font-medium text-[var(--content-ink)] hover:bg-[var(--content-surface)]"
               >
                 Iniciar sesión
+              </Link>
+            </li>
+            <li>
+              <Link
+                to="/registro"
+                className="flex min-h-11 items-center rounded-md px-2 text-base font-medium text-accent-ink hover:bg-[var(--content-surface)]"
+              >
+                Prueba 14 días gratis
               </Link>
             </li>
           </ul>

@@ -1,14 +1,18 @@
 import { canManageSettings, canManageUsers } from "@tekzaya/shared";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 
 /** Comodidad de navegación, no seguridad: cada endpoint vuelve a comprobar permisos (spec §10.4). */
 export function RequireAuth() {
   const { me, isLoading } = useAuth();
+  const { pathname } = useLocation();
 
   if (isLoading) return <SessionCheck />;
 
   if (!me) return <Navigate to="/ingresar" replace />;
+
+  // Plan SaaS F3: una empresa recién registrada empieza por el asistente.
+  if (me.onboardingPending && pathname !== "/bienvenida") return <Navigate to="/bienvenida" replace />;
 
   return <Outlet />;
 }

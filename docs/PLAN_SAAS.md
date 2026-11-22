@@ -350,9 +350,30 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 
 ### 5.5 Definición de listo
 
-- [ ] Prueba E2E: registro → verificación → asistente → crear el primer ticket.
-- [ ] Prueba: la cookie de Acme no sirve en `beta.tekzaya.com`.
-- [ ] Prueba: con `allowedDomains: ["acme.com"]`, Google con `@gmail.com` → rechazado.
+- [x] Prueba E2E: registro → verificación → asistente → crear el primer ticket (`e2e/16-registro.spec.ts`).
+- [x] Prueba: la cookie de Acme no sirve en `beta.tekzaya.com` (`modules/signup/signup.test.ts` y `tenancy/isolation.test.ts`).
+- [x] Prueba: con `allowedDomains: ["tekzaya.test"]`, Google con `@gmail.com` → rechazado (`modules/access/access.test.ts`). Google se sustituye en las pruebas con `setGoogleVerifier`.
+
+**Qué se hizo en F3:**
+
+| Pieza | Dónde |
+|---|---|
+| Login con nombre, logo, color y mensaje de la empresa, y solo los métodos activos | `GET /auth/tenant` y `LoginPage` |
+| Administración → Acceso: métodos, dominios, alta automática, política de contraseña y marca (con logo) | `modules/access` y `pages/admin/AccesoTab.tsx` |
+| Registro con subdominio validado en vivo y subdominios reservados | `POST /public/signup`, `GET /public/slug-check` y `/registro` |
+| Verificación del correo: crea la empresa en prueba de 14 días del plan Profesional y deja la sesión abierta en su subdominio | `POST /public/verify-signup` y `/verificar` |
+| Asistente de 3 pasos (áreas, invitaciones, datos de ejemplo que se borran con un botón) | `modules/onboarding` y `/bienvenida` |
+| Buscar mi espacio desde `app.` | `POST /public/lookup` y `/encontrar` |
+| Sesión: el JWT lleva `ver`; cambiar la contraseña cierra las demás sesiones | `tokens.ts` y `User.sessionVersion` |
+| Límite de intentos por empresa y correo, además del límite por IP | `auth.routes.ts` |
+| Correo (§6): verificación, invitaciones, "¿olvidaste tu contraseña?" y enlaces a los espacios | `mail/mailer.ts`, Mailpit en desarrollo |
+
+**Decisiones que cambian el plan:**
+
+- **Buscar mi espacio no muestra las empresas en pantalla: las envía por correo.** Mostrarlas revelaría a cualquiera en qué empresas está registrado un correo, aunque la respuesta tardara lo mismo. Con el correo, la pantalla responde siempre igual.
+- **La política de contraseña va con la función `domainRestriction`** del plan, igual que los dominios: las dos son del Profesional en adelante y así no hace falta una función nueva en el catálogo.
+- **La caducidad de contraseña** se cuenta desde el último cambio. Las contraseñas anteriores a F3 y las cuentas que solo entran con Google no caducan hasta que se cambien.
+- **SSO (SAML / OIDC) y la verificación en dos pasos para administradores quedan pendientes.** No están en la definición de listo de F3. La pantalla de Acceso los muestra como "plan Empresa, próximamente". La verificación en dos pasos se hará con la de la consola (F5) para reutilizarla.
 
 ---
 

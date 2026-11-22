@@ -8,6 +8,7 @@ import {
   ChartIcon,
   ClipboardIcon,
   GaugeNavIcon,
+  KeyIcon,
   LockIcon,
   LogOutIcon,
   PanelIcon,
@@ -65,6 +66,8 @@ const REQUESTER_NAV_ITEMS = [
 const ADMIN_ITEMS = [
   { to: "/administracion/usuarios", label: "Usuarios", icon: UsersIcon, adminOnly: false },
   { to: "/administracion/areas", label: "Áreas y categorías", icon: BuildingIcon, adminOnly: true },
+  // Plan SaaS F3: métodos de acceso, dominios y marca del login.
+  { to: "/administracion/acceso", label: "Acceso", icon: KeyIcon, adminOnly: true },
   // Plan SaaS F2: la facturación es del administrador de la empresa.
   { to: PLAN_PATH, label: "Plan y facturación", icon: CardIcon, adminOnly: true },
 ];

@@ -2,7 +2,8 @@ import { loginInput } from "@tekzaya/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { accessKeys, forgotPassword, getLoginConfig } from "../api/access";
 import { getGoogleClientId, login, loginWithGoogle } from "../api/auth";
 import ticketsShot from "../assets/login/tickets.png";
 import { loadGoogleIdentity } from "../lib/googleIdentity";
@@ -39,10 +40,36 @@ export default function LoginPage() {
   const [status, setStatus] = useState<FormStatus>("idle");
   const [errorMessage, setErrorMessage] = useState("");
   const [googleMessage, setGoogleMessage] = useState("");
-  const [showResetHelp, setShowResetHelp] = useState(false);
+  const [resetNote, setResetNote] = useState("");
 
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  // Plan SaaS F3 §5.1: el nombre, la marca y los métodos de la empresa del subdominio.
+  const config = useQuery({ queryKey: accessKeys.loginConfig, queryFn: getLoginConfig, retry: false, staleTime: 60_000 });
+  const tenant = config.data;
+  const passwordEnabled = tenant?.methods.password ?? true;
+  const googleEnabled = tenant?.methods.google ?? true;
+  const brandColor = tenant?.branding?.primaryColor ?? undefined;
+
+  const forgot = useMutation({
+    mutationFn: forgotPassword,
+    onSuccess: (_data, sent) =>
+      setResetNote(`Si ${sent} tiene cuenta aquí, te enviamos un enlace para elegir una contraseña nueva.`),
+    onError: (error) => setResetNote(error.message),
+  });
+
+  function handleForgot() {
+    const parsed = loginInput.shape.email.safeParse(email.trim());
+
+    if (!parsed.success) {
+      setResetNote("Escribe tu correo arriba y vuelve a pulsar «¿Olvidaste tu contraseña?».");
+
+      return;
+    }
+
+    forgot.mutate(parsed.data);
+  }
 
   function handleAuthError(error: Error): void {
     const isApiError = error instanceof ApiRequestError;
@@ -147,6 +174,10 @@ export default function LoginPage() {
     else setGoogleMessage("Google todavía está cargando. Inténtalo de nuevo.");
   }
 
+  if (config.isError && config.error instanceof ApiRequestError && config.error.code === "tenant_not_found") {
+    return <WorkspaceNotFound />;
+  }
+
   return (
     <div className="min-h-dvh w-full bg-panel lg:flex">
       {/* Panel de marca: logo y lema arriba; una tablet inclinada con el sistema se sale por la esquina. */}
@@ -191,11 +222,21 @@ export default function LoginPage() {
         className="flex min-h-dvh w-full items-center justify-center bg-placard px-6 py-12 lg:min-h-0 lg:w-1/2"
       >
         <div className="w-full max-w-sm">
-          <Wordmark size="sm" on="light" className="mb-8 lg:hidden" />
+          {tenant?.branding?.logoUrl ? (
+            <img src={tenant.branding.logoUrl} alt={tenant.name} className="mb-8 h-12 w-auto max-w-[220px] object-contain object-left" />
+          ) : (
+            <Wordmark size="sm" on="light" className="mb-8 lg:hidden" />
+          )}
 
           <h1 className="font-display text-3xl font-semibold tracking-tight text-placard-ink">Bienvenido de nuevo</h1>
-          <p className="mt-1.5 text-sm text-placard-ink-dim">Inicia sesión para continuar.</p>
+          <p className="mt-1.5 text-sm text-placard-ink-dim">
+            {tenant ? `Inicia sesión en ${tenant.name}.` : "Inicia sesión para continuar."}
+          </p>
+          {tenant?.branding?.loginMessage && (
+            <p className="mt-3 rounded-lg border border-placard-border px-3 py-2 text-sm text-placard-ink">{tenant.branding.loginMessage}</p>
+          )}
 
+          {passwordEnabled && (
           <form onSubmit={handleSubmit} noValidate className="mt-7">
             <div className="flex flex-col gap-4">
               <Field
@@ -223,25 +264,18 @@ export default function LoginPage() {
             </div>
 
             <div className="mt-2.5 text-right">
-              {showResetHelp ? (
-                <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-xs text-placard-ink-dim">
-                  Pide a tu administrador un enlace para restablecerla.{" "}
-                  <button
-                    type="button"
-                    onClick={() => setShowResetHelp(false)}
-                    className="font-medium text-accent-ink underline-offset-2 hover:underline"
-                  >
-                    Entendido
-                  </button>
+              <button
+                type="button"
+                onClick={handleForgot}
+                disabled={forgot.isPending}
+                className="text-xs font-medium text-accent-ink underline-offset-2 hover:underline"
+              >
+                ¿Olvidaste tu contraseña?
+              </button>
+              {resetNote && (
+                <motion.p role="status" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-1.5 text-left text-xs text-placard-ink-dim">
+                  {resetNote}
                 </motion.p>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowResetHelp(true)}
-                  className="text-xs font-medium text-accent-ink underline-offset-2 hover:underline"
-                >
-                  ¿Olvidaste tu contraseña?
-                </button>
               )}
             </div>
 
@@ -276,6 +310,7 @@ export default function LoginPage() {
               type="submit"
               disabled={status === "locked" || status === "loading" || status === "success"}
               whileTap={status === "idle" || status === "error" ? { y: 1 } : undefined}
+              style={brandColor ? { backgroundColor: brandColor } : undefined}
               className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-white shadow-[0_10px_20px_-10px_rgba(88,71,157,0.65)] transition-colors hover:bg-accent-dim disabled:cursor-not-allowed disabled:opacity-70"
             >
               {status === "loading" && (
@@ -291,16 +326,23 @@ export default function LoginPage() {
                     : "Iniciar sesión"}
             </motion.button>
           </form>
+          )}
 
-          <div className="my-6 flex items-center gap-3">
-            <span className="h-px flex-1 bg-placard-border" />
-            <span className="text-xs uppercase tracking-[0.14em] text-placard-ink-dim">o</span>
-            <span className="h-px flex-1 bg-placard-border" />
-          </div>
+          {passwordEnabled && googleEnabled && (
+            <div className="my-6 flex items-center gap-3">
+              <span className="h-px flex-1 bg-placard-border" />
+              <span className="text-xs uppercase tracking-[0.14em] text-placard-ink-dim">o</span>
+              <span className="h-px flex-1 bg-placard-border" />
+            </div>
+          )}
 
-          <LeverButton icon={<GoogleMark />} busy={googleMutation.isPending} onClick={handleGoogle}>
-            Continuar con Google
-          </LeverButton>
+          {googleEnabled && (
+            <div className={passwordEnabled ? "" : "mt-7"}>
+              <LeverButton icon={<GoogleMark />} busy={googleMutation.isPending} onClick={handleGoogle}>
+                Continuar con Google
+              </LeverButton>
+            </div>
+          )}
           <div ref={googleHost} aria-hidden="true" className="pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0" />
           <AnimatePresence>
             {googleMessage && (
@@ -317,8 +359,39 @@ export default function LoginPage() {
           </AnimatePresence>
 
           <p className="mt-8 text-center text-xs text-placard-ink-dim">¿No tienes cuenta? El administrador te invita.</p>
+          <p className="mt-2 text-center text-xs text-placard-ink-dim">
+            ¿Es otra empresa?{" "}
+            <Link to="/encontrar" className="font-medium text-accent-ink underline-offset-2 hover:underline">
+              Busca tu espacio
+            </Link>{" "}
+            ·{" "}
+            <Link to="/registro" className="font-medium text-accent-ink underline-offset-2 hover:underline">
+              Crea el de tu empresa
+            </Link>
+          </p>
         </div>
       </section>
     </div>
+  );
+}
+
+/** El subdominio no corresponde a ninguna empresa: se ofrece buscar la propia o crear una. */
+function WorkspaceNotFound() {
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-[var(--content-bg)] px-4 py-10">
+      <div className="w-full max-w-sm rounded-2xl border border-[var(--content-border)] bg-[var(--content-surface)] p-6 text-center">
+        <LogoLockup className="mx-auto mb-6 h-9 w-auto object-contain" />
+        <h1 className="font-display text-xl font-semibold text-[var(--content-ink)]">Esta empresa no existe en Tekzaya</h1>
+        <p className="mt-2 text-sm text-[var(--content-ink-dim)]">Revisa la dirección o busca tu espacio con tu correo.</p>
+        <div className="mt-5 flex flex-col gap-2">
+          <Link to="/encontrar" className="rounded-lg bg-accent py-2 text-sm font-semibold text-white hover:bg-accent-dim">
+            Buscar mi espacio
+          </Link>
+          <Link to="/registro" className="rounded-lg border border-[var(--content-border)] py-2 text-sm font-medium text-[var(--content-ink)]">
+            Crear el espacio de mi empresa
+          </Link>
+        </div>
+      </div>
+    </main>
   );
 }

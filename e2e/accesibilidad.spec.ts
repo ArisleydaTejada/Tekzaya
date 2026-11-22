@@ -179,6 +179,13 @@ const PAGES: {
     },
   },
   {
+    // Plan SaaS F3: métodos de acceso, dominios, política y marca.
+    name: "administración · acceso",
+    path: "/administracion/acceso",
+    role: "admin",
+    ready: (page) => expect(page.getByRole("heading", { name: "Métodos de acceso" })).toBeVisible(),
+  },
+  {
     // Plan SaaS F2: plan actual, barras de uso y comparación de planes.
     name: "administración · plan y facturación",
     path: "/administracion/plan",
@@ -220,6 +227,20 @@ for (const theme of ["light", "dark"] as const) {
     test("inicio de sesión", async ({ page }) => {
       await page.goto("/ingresar");
       await expect(page.getByRole("heading", { name: "Bienvenido de nuevo" })).toBeVisible();
+      await audit(page);
+    });
+
+    // Plan SaaS F3: registro de empresas y búsqueda del espacio propio.
+    test("registro de una empresa", async ({ page }) => {
+      await page.goto("/registro");
+      await page.getByLabel("Nombre de la empresa").fill("Acme");
+      await expect(page.getByText(/Disponible|no está disponible|ya está en uso/)).toBeVisible();
+      await audit(page);
+    });
+
+    test("buscar mi espacio", async ({ page }) => {
+      await page.goto("/encontrar");
+      await expect(page.getByRole("heading", { name: "Busca tu espacio" })).toBeVisible();
       await audit(page);
     });
 

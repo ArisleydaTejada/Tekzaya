@@ -52,6 +52,7 @@ import {
 import { ApiRequestError } from "../api/client";
 import { formatDateTime, formatWhen } from "../lib/format";
 import { oneOf } from "../lib/oneOf";
+import { AccesoTab } from "./admin/AccesoTab";
 import { PlanFacturacionTab } from "./admin/PlanFacturacionTab";
 import { PLAN_PATH, useHasFeature } from "../auth/plan";
 
@@ -59,6 +60,7 @@ const TABS = [
   { id: "usuarios", label: "Usuarios", access: "users" },
   { id: "areas", label: "Áreas y categorías", access: "admin" },
   { id: "configuracion", label: "Configuración", access: "settings" },
+  { id: "acceso", label: "Acceso", access: "admin" },
   { id: "plan", label: "Plan y facturación", access: "admin" },
 ] as const;
 
@@ -108,6 +110,7 @@ export default function AdministracionPage({ tab: fixedTab }: { tab?: string }) 
       {tab === "usuarios" && <UsuariosTab />}
       {tab === "areas" && <AreasTab />}
       {tab === "configuracion" && <ConfiguracionTab />}
+      {tab === "acceso" && <AccesoTab />}
       {tab === "plan" && <PlanFacturacionTab />}
     </div>
   );

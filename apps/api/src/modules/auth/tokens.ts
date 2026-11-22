@@ -12,6 +12,16 @@ export interface TokenPayload {
   sub: string;
   /** Empresa de la sesión (plan SaaS §3.2): el token de una no sirve en otra. */
   tid: string;
+  /**
+   * Versión de sesión del usuario (plan SaaS §5.3). Cambiar la contraseña la
+   * sube y los tokens con la anterior dejan de valer. Ausente = 0.
+   */
+  ver?: number;
+}
+
+/** El token corresponde a la sesión vigente del usuario. */
+export function isCurrentSession(payload: Pick<TokenPayload, "ver">, user: { sessionVersion?: number | null }): boolean {
+  return (payload.ver ?? 0) === (user.sessionVersion ?? 0);
 }
 
 function sign(payload: TokenPayload, secret: string, expiresInSeconds: number): string {
@@ -42,8 +52,12 @@ export function verifyRefreshToken(token: string): TokenPayload {
  * Los tokens viajan en cookies httpOnly: el JavaScript de la página no puede
  * leerlos, que es la defensa contra el robo de sesión por XSS (spec §10.4).
  */
-export function issueSession(res: Response, userId: string): void {
-  const payload = { sub: userId, tid: String(requireTenantId("Sesión")) };
+export function issueSession(res: Response, user: { _id: unknown; sessionVersion?: number | null }): void {
+  const payload: TokenPayload = {
+    sub: String(user._id),
+    tid: String(requireTenantId("Sesión")),
+    ver: user.sessionVersion ?? 0,
+  };
   const common = {
     httpOnly: true,
     sameSite: "lax" as const,

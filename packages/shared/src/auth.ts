@@ -27,6 +27,10 @@ export const meResponse = user.extend({
   tenant: tenantSummary.optional(),
   /** Plan, límites y funciones de la empresa (plan SaaS F2). La web no decide por su cuenta. */
   entitlements: entitlements.optional(),
+  /** La contraseña pasó la caducidad que fijó la empresa (F3): la web pide cambiarla. */
+  passwordExpired: z.boolean().optional(),
+  /** Empresa recién registrada que aún no terminó el asistente (F3): al administrador se le abre. */
+  onboardingPending: z.boolean().optional(),
 });
 export type MeResponse = z.infer<typeof meResponse>;
 
@@ -45,5 +49,6 @@ export const AUTH_ERROR_CODES = [
   "google_not_configured",
   "google_domain_not_allowed",
   "unknown_google_account",
+  "method_disabled",
 ] as const;
 export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number];

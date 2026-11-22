@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Suspense, useEffect, useState } from "react";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../../auth/AuthContext";
 import { Modal } from "../Modal";
 import { SidebarContent } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -137,6 +138,7 @@ export function AppShell() {
           </dl>
         </Modal>
         <main id="contenido" tabIndex={-1} className="flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8">
+          <PasswordExpiredNotice />
           <div key={pathname} className="page-enter">
             {/* Cada página baja su propio código la primera vez: mientras tanto, el
                 armazón se queda y solo el contenido muestra su esqueleto. */}
@@ -170,3 +172,21 @@ const SHORTCUTS: [string[], string][] = [
   [["Enter"], "Abrir la fila enfocada"],
   [["?"], "Ver esta lista"],
 ];
+
+/** Plan SaaS F3: la contraseña pasó la caducidad que fijó la empresa. */
+function PasswordExpiredNotice() {
+  const { me } = useAuth();
+  const { pathname } = useLocation();
+
+  if (!me?.passwordExpired || pathname === "/perfil") return null;
+
+  return (
+    <p role="status" className="mb-4 rounded-lg border border-amber/40 bg-amber/10 px-4 py-2 text-sm text-[var(--content-ink)]">
+      Tu contraseña venció según la política de tu empresa.{" "}
+      <Link to="/perfil" className="font-semibold text-accent-ink underline-offset-2 hover:underline">
+        Cámbiala en tu perfil
+      </Link>
+      .
+    </p>
+  );
+}

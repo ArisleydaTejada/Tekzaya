@@ -1,7 +1,8 @@
 import { initialsOf, type MeResponse } from "@tekzaya/shared";
 import { Area } from "../../models/area.model";
 import { Asset } from "../../models/maintenance.models";
-import { Tenant } from "../../models/tenant.model";
+import { Tenant, type TenantDoc } from "../../models/tenant.model";
+import { isPasswordExpired, passwordPolicyOf } from "../access/access.service";
 import { User } from "../../models/user.model";
 import { requireTenantId } from "../../tenancy/context";
 import { entitlementsOf } from "../billing/entitlements";
@@ -19,7 +20,7 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
   const [area, maintained, tenant, entitlements] = await Promise.all([
     Area.findById(user.areaId).lean(),
     Asset.exists({ areaId: user.areaId }),
-    Tenant.findById(tenantId).select("slug name").lean(),
+    Tenant.findById(tenantId).select("slug name auth onboarding").lean<TenantDoc>(),
     entitlementsOf(tenantId),
   ]);
 
@@ -32,6 +33,10 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
     maintainsAssets: user.role !== "requester" && Boolean(maintained),
     ...(tenant ? { tenant: { id: String(tenant._id), slug: tenant.slug, name: tenant.name } } : {}),
     entitlements,
+    ...(tenant && isPasswordExpired(user, passwordPolicyOf(tenant, entitlements)) ? { passwordExpired: true } : {}),
+    ...(user.role === "admin" && tenant?.onboarding?.startedAt && !tenant.onboarding.completedAt
+      ? { onboardingPending: true }
+      : {}),
     role: user.role ?? "employee",
     isAreaSupervisor: user.isAreaSupervisor ?? false,
     hasGlobalReadAccess: user.hasGlobalReadAccess ?? false,

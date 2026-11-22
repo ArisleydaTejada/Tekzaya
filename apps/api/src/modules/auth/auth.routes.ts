@@ -1,5 +1,6 @@
 import {
   acceptInviteInput,
+  forgotPasswordInput,
   googleLoginInput,
   loginInput,
   resetPasswordInput,
@@ -7,29 +8,43 @@ import {
   type ResetPasswordInput,
 } from "@tekzaya/shared";
 import bcrypt from "bcryptjs";
-import { Router } from "express";
+import { Router, type Request } from "express";
 import rateLimit from "express-rate-limit";
-import { OAuth2Client } from "google-auth-library";
-import { env, isGoogleConfigured } from "../../config/env";
+import { env } from "../../config/env";
 import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
 import { Area } from "../../models/area.model";
 import { User } from "../../models/user.model";
+import { requireTenantId } from "../../tenancy/context";
 import {
-  consumeAccessToken,
-  resolveAccessToken,
-} from "../admin/accessLinks.service";
+  allowedDomainsOf,
+  assertPasswordPolicy,
+  currentTenant,
+  domainOf,
+  emailAllowed,
+  loginConfigOf,
+  passwordPolicyOf,
+} from "../access/access.service";
+import { consumeAccessToken, issueAccessLink, resolveAccessToken, sendAccessLinkMail } from "../admin/accessLinks.service";
+import { currentEntitlements } from "../billing/entitlements";
 import { buildMeResponse, LOCK_MINUTES, MAX_LOGIN_ATTEMPTS } from "./auth.service";
+import { isGoogleAvailable, verifyGoogleCredential } from "./google";
 import {
   ACCESS_COOKIE,
   clearSession,
+  isCurrentSession,
   issueSession,
   REFRESH_COOKIE,
   verifyAccessToken,
   verifyRefreshToken,
+  type TokenPayload,
 } from "./tokens";
 
 const router = Router();
+
+const tooMany = (message: string) => (_req: Request, res: import("express").Response) => {
+  res.status(429).json({ error: { code: "too_many_requests", message } });
+};
 
 // Límite por IP además del bloqueo por cuenta: uno frena la fuerza bruta
 // distribuida sobre muchas cuentas, el otro el ataque contra una sola (spec §10.4).
@@ -41,18 +56,40 @@ const loginLimiter = rateLimit({
   // La suite de pruebas inicia decenas de sesiones desde la misma IP; el límite
   // es una defensa contra fuerza bruta, no parte del contrato de los endpoints.
   skip: () => env.NODE_ENV === "test",
-  handler: (_req, res) => {
-    res.status(429).json({
-      error: {
-        code: "too_many_requests",
-        message: "Demasiados intentos desde este equipo. Espera unos minutos.",
-      },
-    });
-  },
+  handler: tooMany("Demasiados intentos desde este equipo. Espera unos minutos."),
 });
 
-router.post("/auth/login", loginLimiter, validateBody(loginInput), async (req, res) => {
+/**
+ * Y por empresa y correo (plan SaaS §5.3): la misma dirección en dos empresas son
+ * dos cuentas distintas, y una no debe agotar los intentos de la otra.
+ */
+const accountLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => env.NODE_ENV === "test",
+  keyGenerator: (req) => {
+    const email = String((req.body as { email?: unknown } | undefined)?.email ?? "").toLowerCase();
+    return `${String(requireTenantId("Límite de intentos"))}:${email}`;
+  },
+  handler: tooMany("Demasiados intentos con esta cuenta. Espera unos minutos."),
+});
+
+const methodDisabled = (method: string) =>
+  new AppError(403, "method_disabled", `Esta empresa no permite entrar con ${method}`);
+
+/** Lo que pinta la pantalla de login de la empresa: nombre, marca y métodos (§5.1). */
+router.get("/auth/tenant", async (_req, res) => {
+  const [tenant, ent] = await Promise.all([currentTenant(), currentEntitlements()]);
+  res.json(loginConfigOf(tenant, ent, isGoogleAvailable()));
+});
+
+router.post("/auth/login", loginLimiter, validateBody(loginInput), accountLimiter, async (req, res) => {
   const { email, password } = req.body as { email: string; password: string };
+
+  const tenant = await currentTenant();
+  if (tenant.auth?.password === false) throw methodDisabled("contraseña");
 
   const user = await User.findOne({ email: email.toLowerCase() }).select("+passwordHash");
 
@@ -89,7 +126,7 @@ router.post("/auth/login", loginLimiter, validateBody(loginInput), async (req, r
   user.lastLoginAt = new Date();
   await user.save();
 
-  issueSession(res, String(user._id));
+  issueSession(res, user);
   res.json(await buildMeResponse(String(user._id)));
 });
 
@@ -99,35 +136,52 @@ router.get("/auth/google/config", (_req, res) => {
 });
 
 router.post("/auth/google", validateBody(googleLoginInput), async (req, res) => {
-  if (!isGoogleConfigured) {
+  if (!isGoogleAvailable()) {
     throw new AppError(
       503,
       "google_not_configured",
       "El acceso con Google no está configurado en este servidor",
     );
   }
+  const [tenant, ent] = await Promise.all([currentTenant(), currentEntitlements()]);
+  if (tenant.auth?.google === false) throw methodDisabled("Google");
 
   const { credential } = req.body as { credential: string };
-  const client = new OAuth2Client(env.GOOGLE_CLIENT_ID);
-  const ticket = await client.verifyIdToken({
-    idToken: credential,
-    audience: env.GOOGLE_CLIENT_ID,
-  });
-  const payload = ticket.getPayload();
-  const email = payload?.email?.toLowerCase();
-
+  const identity = await verifyGoogleCredential(credential);
+  const email = identity?.email?.toLowerCase();
   if (!email) throw new AppError(401, "invalid_credentials", "Google no devolvió un correo");
 
-  if (env.ALLOWED_GOOGLE_DOMAIN && !email.endsWith(`@${env.ALLOWED_GOOGLE_DOMAIN}`)) {
+  // Los dominios de la empresa (plan Profesional+); si no tiene, el del servidor.
+  const domains = allowedDomainsOf(tenant, ent);
+  const effective = domains.length ? domains : env.ALLOWED_GOOGLE_DOMAIN ? [env.ALLOWED_GOOGLE_DOMAIN] : [];
+  if (!emailAllowed(email, effective)) {
     throw new AppError(
       403,
       "google_domain_not_allowed",
-      `Solo se permite el acceso con cuentas @${env.ALLOWED_GOOGLE_DOMAIN}`,
+      `Solo se permite el acceso con cuentas ${effective.map((d) => `@${d}`).join(", ")}`,
     );
   }
 
-  // No hay registro público: si la persona no fue invitada, no entra (spec §3.2).
-  const user = await User.findOne({ email });
+  let user = await User.findOne({ email });
+
+  // Alta automática (§5.2): quien entra con un dominio permitido y no tiene
+  // cuenta se crea como solicitante. Exige dominios: sin ellos, cualquiera con
+  // una cuenta de Google entraría a la empresa.
+  if (!user && tenant.auth?.autoProvision && domains.includes(domainOf(email))) {
+    const area = await Area.findOne({ isActive: { $ne: false } }).sort({ createdAt: 1 }).select("_id").lean();
+    if (area) {
+      user = await User.create({
+        name: identity?.name?.trim() || email.split("@")[0]!,
+        email,
+        areaId: area._id,
+        role: "requester",
+        status: "active",
+        ...(identity?.sub ? { googleId: identity.sub } : {}),
+      });
+    }
+  }
+
+  // Sin alta automática no hay registro público: si la persona no fue invitada, no entra (spec §3.2).
   if (!user || user.status !== "active") {
     throw new AppError(
       403,
@@ -136,27 +190,27 @@ router.post("/auth/google", validateBody(googleLoginInput), async (req, res) => 
     );
   }
 
-  if (!user.googleId && payload?.sub) {
-    user.googleId = payload.sub;
+  if (!user.googleId && identity?.sub) {
+    user.googleId = identity.sub;
   }
   user.lastLoginAt = new Date();
   await user.save();
 
-  issueSession(res, String(user._id));
+  issueSession(res, user);
   res.json(await buildMeResponse(String(user._id)));
 });
 
-/** El usuario del token si sigue activo; si el token no vale, `null`. */
-async function activeUserOf(token: string | undefined, verify: (token: string) => { sub: string }) {
+/** El usuario del token si sigue activo y su sesión es la vigente; si no, `null`. */
+async function activeUserOf(token: string | undefined, verify: (token: string) => TokenPayload) {
   if (!token) return null;
-  let userId: string;
+  let payload: TokenPayload;
   try {
-    userId = verify(token).sub;
+    payload = verify(token);
   } catch {
     return null;
   }
-  const user = await User.findById(userId).select("status").lean();
-  return user?.status === "active" ? userId : null;
+  const user = await User.findById(payload.sub).select("status sessionVersion").lean();
+  return user?.status === "active" && isCurrentSession(payload, user) ? user : null;
 }
 
 /**
@@ -169,14 +223,14 @@ router.get("/auth/session", async (req, res) => {
 
   const current = await activeUserOf(cookies[ACCESS_COOKIE], verifyAccessToken);
   if (current) {
-    res.json({ me: await buildMeResponse(current) });
+    res.json({ me: await buildMeResponse(String(current._id)) });
     return;
   }
 
   const renewed = await activeUserOf(cookies[REFRESH_COOKIE], verifyRefreshToken);
   if (renewed) {
     issueSession(res, renewed);
-    res.json({ me: await buildMeResponse(renewed) });
+    res.json({ me: await buildMeResponse(String(renewed._id)) });
     return;
   }
 
@@ -189,28 +243,19 @@ router.post("/auth/refresh", async (req, res) => {
   const token = (req.cookies as Record<string, string | undefined>)[REFRESH_COOKIE];
   if (!token) throw new AppError(401, "unauthenticated", "No hay sesión que renovar");
 
-  let userId: string;
-  try {
-    userId = verifyRefreshToken(token).sub;
-  } catch {
+  const user = await activeUserOf(token, verifyRefreshToken);
+  if (!user) {
     clearSession(res);
     throw new AppError(401, "session_expired", "Tu sesión expiró, vuelve a entrar");
   }
 
-  const user = await User.findById(userId).lean();
-  if (!user || user.status !== "active") {
-    clearSession(res);
-    throw new AppError(401, "account_disabled", "Tu cuenta no está activa");
-  }
-
-  issueSession(res, userId);
-  res.json(await buildMeResponse(userId));
+  issueSession(res, user);
+  res.json(await buildMeResponse(String(user._id)));
 });
 
 // ── Invitaciones y restablecimiento (spec §7.7) ───────────────
-// El enlace lo genera el administrador y lo comparte a mano: en la Fase 1 no hay
-// envío de correo. Estas rutas son públicas por necesidad —quien las usa todavía
-// no tiene sesión—, así que el límite por IP es lo que frena probar enlaces.
+// Estas rutas son públicas por necesidad —quien las usa todavía no tiene
+// sesión—, así que el límite por IP es lo que frena probar enlaces.
 
 const tokenLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -218,11 +263,7 @@ const tokenLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => env.NODE_ENV === "test",
-  handler: (_req, res) => {
-    res.status(429).json({
-      error: { code: "too_many_requests", message: "Demasiados intentos. Espera unos minutos." },
-    });
-  },
+  handler: tooMany("Demasiados intentos. Espera unos minutos."),
 });
 
 /** Lo que la pantalla muestra antes de pedir la contraseña, para dar confianza. */
@@ -243,11 +284,21 @@ router.get("/auth/access", tokenLimiter, async (req, res) => {
   });
 });
 
-async function applyNewPassword(userId: string, password: string): Promise<void> {
+/**
+ * Contraseña nueva por enlace: cumple la política de la empresa, sube la versión
+ * de sesión (las sesiones abiertas en otros equipos se cierran) y devuelve el
+ * usuario para emitirle la sesión nueva.
+ */
+async function applyNewPassword(userId: string, password: string) {
+  const [tenant, ent] = await Promise.all([currentTenant(), currentEntitlements()]);
+  assertPasswordPolicy(password, passwordPolicyOf(tenant, ent));
+
   const user = await User.findById(userId);
   if (!user) throw new AppError(400, "invalid_token", "Este enlace ya no es válido");
 
   user.set("passwordHash", await bcrypt.hash(password, 10));
+  user.set("passwordChangedAt", new Date());
+  user.set("sessionVersion", (user.get("sessionVersion") ?? 0) + 1);
   user.set("status", "active");
   user.set("failedLoginAttempts", 0);
   user.set("lockedUntil", undefined);
@@ -255,6 +306,7 @@ async function applyNewPassword(userId: string, password: string): Promise<void>
   await user.save();
 
   await consumeAccessToken(userId);
+  return user;
 }
 
 router.post(
@@ -268,11 +320,11 @@ router.post(
     if (input.name) {
       await User.updateOne({ _id: resolved.userId }, { $set: { name: input.name } });
     }
-    await applyNewPassword(resolved.userId, input.password);
+    const user = await applyNewPassword(resolved.userId, input.password);
 
     // Entra directamente: pedirle que inicie sesión justo después de elegir la
     // contraseña solo añade un paso donde puede equivocarse.
-    issueSession(res, resolved.userId);
+    issueSession(res, user);
     res.json(await buildMeResponse(resolved.userId));
   },
 );
@@ -285,12 +337,29 @@ router.post(
     const input = req.body as ResetPasswordInput;
     const resolved = await resolveAccessToken(input.token, "reset");
 
-    await applyNewPassword(resolved.userId, input.password);
+    const user = await applyNewPassword(resolved.userId, input.password);
 
-    issueSession(res, resolved.userId);
+    issueSession(res, user);
     res.json(await buildMeResponse(resolved.userId));
   },
 );
+
+/**
+ * "¿Olvidaste tu contraseña?" (§6): manda el enlace de restablecimiento al correo.
+ * La respuesta es siempre la misma, exista o no la cuenta.
+ */
+router.post("/auth/forgot-password", tokenLimiter, validateBody(forgotPasswordInput), accountLimiter, async (req, res) => {
+  const { email } = req.body as { email: string };
+  const tenant = await currentTenant();
+  if (tenant.auth?.password !== false) {
+    const user = await User.findOne({ email, status: "active" }).select("_id name email").lean();
+    if (user) {
+      const link = await issueAccessLink(String(user._id), "reset");
+      await sendAccessLinkMail({ name: user.name, email: user.email }, link, "reset");
+    }
+  }
+  res.status(202).json({ ok: true });
+});
 
 router.post("/auth/logout", (_req, res) => {
   clearSession(res);

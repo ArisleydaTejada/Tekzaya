@@ -24,7 +24,7 @@ import { notify, supervisorsOf } from "../notifications/notifications.service";
 import { routeParam, type TicketDoc } from "../tickets/ticket.access";
 import { applyStatusChange, recordSystemEvent } from "../tickets/ticket.lifecycle";
 import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
-import { issueAccessLink } from "./accessLinks.service";
+import { issueAccessLink, sendAccessLinkMail } from "./accessLinks.service";
 
 const router = Router();
 
@@ -159,6 +159,7 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
   });
 
   const link = await issueAccessLink(String(created._id), "invite");
+  await sendAccessLinkMail({ name: input.name, email }, link, "invite");
   const [user] = await listAdminUsers({ _id: created._id });
   if (isAgent) await checkLimitAlerts("agents");
 
@@ -167,7 +168,7 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
 
 router.post("/users/:id/access-link", async (req, res) => {
   const id = routeParam(req.params["id"]);
-  const user = await User.findById(id).select("status role").lean();
+  const user = await User.findById(id).select("status role name email").lean();
   if (!user) throw new AppError(404, "not_found", "Esa persona no existe");
   assertMayGrant(res.locals.actor, {}, { role: user.role });
   if (user.status === "disabled") {
@@ -177,7 +178,9 @@ router.post("/users/:id/access-link", async (req, res) => {
   // Una cuenta que aún no entró recibe otra invitación; una activa, un enlace
   // para cambiar la contraseña.
   const purpose = user.status === "invited" ? "invite" : "reset";
-  res.json(await issueAccessLink(id, purpose));
+  const link = await issueAccessLink(id, purpose);
+  await sendAccessLinkMail({ name: user.name, email: user.email }, link, purpose);
+  res.json(link);
 });
 
 // ── Editar y desactivar ───────────────────────────────────────

@@ -32,6 +32,13 @@ const userSchema = new Schema(
     availability: { type: availabilitySchema, default: () => ({ state: "available" }) },
 
     lastLoginAt: { type: Date },
+    /**
+     * Versión de sesión (plan SaaS §5.3): va en el JWT como `ver`. Cambiar la
+     * contraseña la sube y deja sin valor las sesiones abiertas en otros equipos.
+     */
+    sessionVersion: { type: Number, default: 0 },
+    /** Para la caducidad de contraseña que fija la empresa. */
+    passwordChangedAt: { type: Date },
     failedLoginAttempts: { type: Number, default: 0 },
     lockedUntil: { type: Date },
 

@@ -31,6 +31,12 @@ const envSchema = z.object({
   // archivos solo salen por el endpoint protegido GET /attachments/:id (spec §10.4).
   UPLOAD_DIR: z.string().default("uploads"),
 
+  // Correo transaccional (plan SaaS §6). En desarrollo, Mailpit
+  // (https://mailpit.axllent.org): bandeja web en http://localhost:8025. En las
+  // pruebas no se envía nada: los correos quedan en memoria.
+  SMTP_URL: z.string().default("smtp://localhost:1025"),
+  MAIL_FROM: z.string().default("Tekzaya <no-responder@tekzaya.local>"),
+
   // Se usan a partir de F2 y F5; opcionales para que la API arranque sin ellas.
   JWT_SECRET: z.string().min(32).optional(),
   JWT_REFRESH_SECRET: z.string().min(32).optional(),
@@ -95,3 +101,14 @@ export const isAiConfigured = Boolean(env.GEMINI_API_KEY);
 export const uploadDir = path.isAbsolute(env.UPLOAD_DIR)
   ? env.UPLOAD_DIR
   : path.join(repoRoot, env.UPLOAD_DIR);
+
+/**
+ * La dirección web de una empresa (plan SaaS §2.2): `https://acme.tekzaya.com` en
+ * producción y, en desarrollo, el subdominio de `localhost` sobre WEB_ORIGIN
+ * (`http://acme.localhost:5173`), que los navegadores resuelven solos.
+ */
+export function tenantWebUrl(slug: string): string {
+  const origin = new URL(env.WEB_ORIGIN);
+  const host = env.ROOT_DOMAIN && isProduction ? env.ROOT_DOMAIN : origin.hostname;
+  return `${origin.protocol}//${slug}.${host}${origin.port ? `:${origin.port}` : ""}`;
+}

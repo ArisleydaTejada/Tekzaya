@@ -17,6 +17,8 @@ import { Message } from "../models/message.model";
 import { Attachment, AvailabilityLog, Notification, Settings, settingsId } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { Tenant } from "../models/tenant.model";
+import { Signup } from "../models/signup.model";
+import { clearSentMail } from "../mail/mailer";
 import { User } from "../models/user.model";
 import { invalidateSettingsCache } from "../modules/settings/settings.service";
 import { requireTenantId, runAsPlatform, setTestTenant } from "../tenancy/context";
@@ -72,10 +74,12 @@ export async function resetDatabase(): Promise<Fixture> {
       AvailabilityLog.deleteMany({}),
       Settings.deleteMany({}),
       Counter.deleteMany({}),
+      Signup.deleteMany({}),
       clearMaintenanceData(),
     ]),
   );
   invalidateTenantCache();
+  clearSentMail();
 
   // Lo que las pruebas hacen directo con los modelos corre en esta empresa; las
   // peticiones llegan a ella por DEV_TENANT.

@@ -13,6 +13,9 @@ import {
 } from "./auth/RequireAuth";
 import { lazy, Suspense } from "react";
 import AccessLinkPage from "./pages/AccessLinkPage";
+import EncontrarPage from "./pages/EncontrarPage";
+import RegistroPage from "./pages/RegistroPage";
+import VerificarPage from "./pages/VerificarPage";
 import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import { RealtimeProvider } from "./realtime/RealtimeContext";
@@ -28,6 +31,7 @@ import { handlePlanError } from "./lib/planErrors";
 const AppShell = lazy(() => import("./components/shell/AppShell").then((module) => ({ default: module.AppShell })));
 
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const BienvenidaPage = lazy(() => import("./pages/BienvenidaPage"));
 
 const TicketsPage = lazy(() => import("./pages/TicketsPage"));
 
@@ -93,9 +97,14 @@ export default function App() {
                   {/* Enlaces que reparte el administrador; se abren sin sesión. */}
                   <Route path="/invitacion" element={<AccessLinkPage purpose="invite" />} />
                   <Route path="/restablecer" element={<AccessLinkPage purpose="reset" />} />
+                  {/* Plan SaaS F3: registro de empresas y búsqueda del espacio propio. */}
+                  <Route path="/registro" element={<RegistroPage />} />
+                  <Route path="/verificar" element={<VerificarPage />} />
+                  <Route path="/encontrar" element={<EncontrarPage />} />
                   <Route element={<RequireAuth />}>
                     <Route element={<AppShell />}>
                       <Route path="/tablero" element={<DashboardPage />} />
+                      <Route path="/bienvenida" element={<BienvenidaPage />} />
                       <Route path="/tickets" element={<TicketsPage />} />
                       <Route path="/tickets/nuevo" element={<CreateTicketPage />} />
                       <Route path="/tickets/:number" element={<TicketDetailPage />} />
