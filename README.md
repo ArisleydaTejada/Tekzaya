@@ -20,6 +20,7 @@ Soporte interno y mantenimiento de activos en una sola herramienta, con IA.
 | Node.js | 20 o superior (probado con 24) | `node -v` |
 | npm | 10 o superior | `npm -v` |
 | MongoDB Community | 7 o superior, como servicio local | Windows: `Get-Service MongoDB` |
+| Mailpit (recomendado) | Cualquiera; se descarga aparte, ver [Correo](#correo-mailpit) | `http://localhost:8025` abre la bandeja |
 
 ¿Sin MongoDB instalado? Sirve también una base gratuita de **MongoDB Atlas**: se pega su cadena de conexión en `MONGODB_URI` (paso 3). En ese caso la aplicación necesita internet.
 
@@ -84,6 +85,30 @@ Sin clave, la aplicación funciona entera: el ticket se crea con el área elegid
 
 El plan gratuito admite pocas peticiones por minuto. Cada función se puede apagar por separado en *Administración → Configuración*.
 
+### Correo (Mailpit)
+
+Tekzaya envía correos para **verificar el registro de una empresa**, **invitar a personas**, **restablecer contraseñas** y **mandar los enlaces de "Buscar mi espacio"**. En desarrollo no se envían de verdad: los recibe [Mailpit](https://mailpit.axllent.org), un servidor de correo falso que los guarda y los muestra en una bandeja web local. Sirve cualquier dirección, aunque no exista.
+
+**Mailpit no viene en el repositorio: cada quien lo descarga.**
+
+1. Entra a <https://github.com/axllent/mailpit/releases/latest> y, en *Assets*, descarga el de tu sistema. En Windows es `mailpit-windows-amd64.zip`.
+2. Descomprímelo en `apps/utlis/mailpit/`. Esa carpeta está en `.gitignore`, así que el ejecutable no se sube por error.
+3. Arráncalo en una terminal aparte y déjala abierta:
+
+   ```powershell
+   .\apps\utlis\mailpit\mailpit.exe     # Windows (PowerShell)
+   ./apps/utlis/mailpit/mailpit         # macOS / Linux
+   ```
+
+   Con Docker también sirve: `docker run -d -p 1025:1025 -p 8025:8025 axllent/mailpit`.
+4. Con `npm run dev` corriendo, los correos aparecen en **<http://localhost:8025>**.
+
+No hace falta configurar nada: `SMTP_URL` ya apunta a `smtp://localhost:1025`.
+
+**Sin Mailpit** la aplicación funciona igual. La API avisa en su consola que no pudo enviar el correo e imprime debajo el texto completo con el enlace, para copiarlo desde la terminal de `npm run dev`. Las pruebas automáticas no lo necesitan: guardan los correos en memoria.
+
+Para probar el registro completo: abre <http://localhost:5173/registro>, crea una empresa, abre el correo en Mailpit y pulsa **Confirmar mi correo**. Se abre `http://<tu-empresa>.localhost:5173` con la sesión iniciada y el asistente de bienvenida.
+
 ### Inicio de sesión con Google
 
 Necesita un `GOOGLE_CLIENT_ID` de Google Cloud Console. Sin él, el botón responde con un aviso claro y el inicio de sesión por correo sigue funcionando.
@@ -116,6 +141,7 @@ Las pruebas de integración usan la base `tekzaya_test`, las E2E `tekzaya_e2e` y
 | `npm run seed` se queda esperando | Igual que arriba, o `MONGODB_URI` apunta a un servidor inalcanzable. |
 | *Demasiados intentos desde este equipo* | Límite de 20 inicios de sesión por IP cada 15 min. Espera o reinicia la API. |
 | Puerto 4000 o 5173 ocupado | Cambia `PORT` en `.env`; Vite elige otro puerto solo y lo indica en la consola. |
+| No llega el correo de verificación o de invitación | Mailpit no está corriendo: arráncalo (ver [Correo](#correo-mailpit)) y vuelve a pedirlo. Mientras tanto, el enlace está impreso en la consola de la API. |
 | *Secretos JWT de desarrollo* en la consola | Es un aviso, no un error. Para producción define `JWT_SECRET` y `JWT_REFRESH_SECRET`. |
 
 ---
