@@ -5,6 +5,7 @@ import {
   incidentResponse,
   repairEstimateResponse,
   replacementAdviceResponse,
+  reportDraftResponse,
   suggestAreaResponse,
   summaryResponse,
   type AiStatus,
@@ -14,6 +15,7 @@ import {
   type IncidentGroup,
   type RepairEstimateResponse,
   type ReplacementAdvice,
+  type ReportDraftResponse,
   type SuggestAreaInput,
   type SummaryResponse,
 } from "@tekzaya/shared";
@@ -88,4 +90,12 @@ export async function getReplacementAdvice(assetId: string): Promise<Replacement
 
 export function estimateRepair(workOrderId: string): Promise<RepairEstimateResponse> {
   return apiFetch(`/ai/work-orders/${workOrderId}/estimate`, repairEstimateResponse, { method: "POST" });
+}
+
+/** Un reporte armado a partir de lo que la persona describe; las gráficas se calculan después. */
+export function draftReportWithAi(prompt: string): Promise<ReportDraftResponse> {
+  return apiFetch("/ai/reports/draft", reportDraftResponse, {
+    method: "POST",
+    body: JSON.stringify({ prompt }),
+  });
 }

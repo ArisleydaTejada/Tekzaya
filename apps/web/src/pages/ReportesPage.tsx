@@ -32,6 +32,7 @@ import {
   updateSavedReport,
   type ReportScopeRequest,
 } from "../api/reports";
+import { aiKeys, getAiStatus } from "../api/ai";
 import { areaKeys, listAreaMembers, listAreas } from "../api/tickets";
 import { useAuth } from "../auth/AuthContext";
 import { PageHeader } from "../components/PageHeader";
@@ -40,6 +41,7 @@ import { ActionAnchor } from "../components/ActionButton";
 import { ChevronDownIcon, DownloadIcon, ChartIcon, PlusIcon, XIcon } from "../components/icons";
 import { TicketsOfPeriod } from "./reportes/TicketsOfPeriod";
 import { WidgetCard } from "./reportes/WidgetCard";
+import { ReportPrompt } from "./reportes/ReportPrompt";
 import { WidgetEditor } from "./reportes/WidgetEditor";
 import { WorkOrdersOfPeriod, type WorkOrderListFilters } from "./reportes/WorkOrdersOfPeriod";
 import { allOf, oneOf } from "../lib/oneOf";
@@ -110,6 +112,8 @@ export default function ReportesPage() {
 
   const catalog = useQuery({ queryKey: reportKeys.catalog(), queryFn: getReportCatalog });
   const saved = useQuery({ queryKey: reportKeys.saved(), queryFn: listSavedReports });
+  const ai = useQuery({ queryKey: aiKeys.status, queryFn: getAiStatus, staleTime: 60_000 });
+  const aiDrafts = Boolean(ai.data?.configured && ai.data.enabled.reportDraft);
 
   useEffect(() => {
     try {
@@ -134,6 +138,7 @@ export default function ReportesPage() {
   }, [catalog.data, railSource]);
 
   const draft = edited ?? fallback;
+  const reportsRailOpen = railOpen || !draft;
 
   /** Un lienzo vacío toma el módulo del panel: "Nuevo reporte" desde mantenimiento empieza uno de mantenimiento. */
   const draftSource: ReportSource =
@@ -310,6 +315,19 @@ export default function ReportesPage() {
           Se repliega para dar todo el ancho y no se imprime. */}
       <div className="flex flex-col items-start gap-5 xl:flex-row">
         <div className="w-full min-w-0 flex-1">
+          {aiDrafts && !editing &&  (
+            <ReportPrompt
+              onDraft={(result) => {
+                // Se abre como un reporte nuevo sin guardar, con las listas sin filtros.
+                setDraft({ ...result, dirty: true });
+                setTicketFilters({});
+                setWorkOrderFilters({});
+                setRailSource(null);
+                setError(null);
+                closeRailIfStacked();
+              }}
+            />
+          )}
           {draft && (
             <>
           {/* ── Barra de acciones del reporte (spec §7.8.2) ── */}
@@ -472,7 +490,7 @@ export default function ReportesPage() {
         {/* El interruptor del panel vive en la barra del reporte; sin reporte abierto
             el panel se queda puesto para que la página ofrezca algo. */}
         <ReportsRail
-          open={railOpen || !draft}
+          open={reportsRailOpen}
           onToggle={() => setRailOpen((value) => !value)}
           tab={railTab ?? ((saved.data?.length ?? 0) > 0 ? "saved" : "templates")}
           onTabChange={setRailTab}
@@ -658,6 +676,14 @@ function ScopeSelector({
   );
 }
 
+/** La fecha local como "aaaa-mm-dd", el formato de `<input type="date">`. */
+function localDay(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
 /** Rango personalizado: entra en el mismo grupo de botones que los períodos fijos. */
 function RangePicker({
   draft,
@@ -668,11 +694,28 @@ function RangePicker({
 }) {
   const [open, setOpen] = useState(false);
   const active = draft?.period === "range";
+  // Hoy en la fecha local: el calendario no ofrece días que todavía no han pasado.
+  // Se vuelve a leer al abrir, por si la página lleva abierta desde ayer.
+  const [today, setToday] = useState(() => localDay(new Date()));
+  const from = draft?.from ?? "";
+  const to = draft?.to ?? "";
+
+  // Escrita a mano, una fecha futura no pasa del atributo `max`: se descarta aquí.
+  function pick(patch: { from: string } | { to: string }) {
+    const value = "from" in patch ? patch.from : patch.to;
+
+    if (value > today) return;
+
+    onChange({ period: "range", ...patch });
+  }
 
   return (
     <div className="relative">
       <button
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setToday(localDay(new Date()));
+          setOpen(!open);
+        }}
         className={`rounded-md px-2.5 py-1.5 text-xs font-medium ${
           active ? "bg-accent text-white" : "text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
         }`}
@@ -685,15 +728,20 @@ function RangePicker({
           <div className="absolute right-0 z-30 mt-1 flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] p-2 shadow-[var(--content-shadow)]">
             <input
               type="date"
-              value={draft?.from ?? ""}
-              onChange={(event) => onChange({ period: "range", from: event.target.value })}
+              value={from}
+              max={to && to < today ? to : today}
+              aria-label="Desde"
+              onChange={(event) => pick({ from: event.target.value })}
               className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
             />
             <span className="text-xs text-[var(--content-ink-dim)]">a</span>
             <input
               type="date"
-              value={draft?.to ?? ""}
-              onChange={(event) => onChange({ period: "range", to: event.target.value })}
+              value={to}
+              min={from || undefined}
+              max={today}
+              aria-label="Hasta"
+              onChange={(event) => pick({ to: event.target.value })}
               className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
             />
           </div>

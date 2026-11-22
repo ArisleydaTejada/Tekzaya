@@ -1336,6 +1336,7 @@ const AI_LABEL: Record<AiFeature, string> = {
   detectIncidents: "Detectar incidentes",
   replacementAdvice: "Sugerir reparar o reemplazar un equipo",
   repairEstimate: "Estimar el costo de una reparación",
+  reportDraft: "Crear reportes a partir de una descripción",
 };
 
 /** Los plazos se guardan en minutos y se editan en horas: nadie piensa en 1440. */
