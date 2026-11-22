@@ -14,6 +14,8 @@ export const aiStatus = z.object({
   /** Hay clave configurada en el backend. Sin ella, todo lo demás da igual. */
   configured: z.boolean(),
   enabled: aiFeatures,
+  /** Cupo del mes según el plan (plan SaaS F2); `limit: null` = sin tope. */
+  quota: z.object({ used: z.number(), limit: z.number().nullable() }).optional(),
 });
 export type AiStatus = z.infer<typeof aiStatus>;
 

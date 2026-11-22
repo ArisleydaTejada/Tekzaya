@@ -19,14 +19,14 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { notify } from "../lib/notify";
 import { Fragment, useId, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Avatar } from "../components/Avatar";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Plate } from "../components/Plate";
 import { DropdownMenu, type DropdownItem } from "../components/DropdownMenu";
-import { CheckIcon, KeyIcon, MailIcon, PencilIcon, PlusIcon, PowerIcon, SearchIcon, SlidersIcon } from "../components/icons";
+import { CheckIcon, KeyIcon, LockIcon, MailIcon, PencilIcon, PlusIcon, PowerIcon, SearchIcon, SlidersIcon } from "../components/icons";
 import {
   addCategory,
   adminKeys,
@@ -52,11 +52,14 @@ import {
 import { ApiRequestError } from "../api/client";
 import { formatDateTime, formatWhen } from "../lib/format";
 import { oneOf } from "../lib/oneOf";
+import { PlanFacturacionTab } from "./admin/PlanFacturacionTab";
+import { PLAN_PATH, useHasFeature } from "../auth/plan";
 
 const TABS = [
   { id: "usuarios", label: "Usuarios", access: "users" },
   { id: "areas", label: "Áreas y categorías", access: "admin" },
   { id: "configuracion", label: "Configuración", access: "settings" },
+  { id: "plan", label: "Plan y facturación", access: "admin" },
 ] as const;
 
 /**
@@ -105,6 +108,7 @@ export default function AdministracionPage({ tab: fixedTab }: { tab?: string }) 
       {tab === "usuarios" && <UsuariosTab />}
       {tab === "areas" && <AreasTab />}
       {tab === "configuracion" && <ConfiguracionTab />}
+      {tab === "plan" && <PlanFacturacionTab />}
     </div>
   );
 }
@@ -1368,6 +1372,8 @@ function ConfiguracionTab() {
   // El borrador arranca del servidor y solo se reemplaza cuando llega otro
   // distinto, para no pisar lo que el administrador está escribiendo.
   const [loadedFrom, setLoadedFrom] = useState<Settings | null>(null);
+  // Plan SaaS F2: plazos, jornada y festivos propios son del plan Profesional en adelante.
+  const slaLocked = !useHasFeature("customSla");
 
   if (settings && settings !== loadedFrom) {
     setLoadedFrom(settings);
@@ -1416,6 +1422,7 @@ function ConfiguracionTab() {
         <h3 className="font-display text-sm font-semibold text-[var(--content-ink)]">
           SLA por prioridad (horas laborables)
         </h3>
+        <fieldset disabled={slaLocked} className="space-y-3 disabled:opacity-60">
         <div className="grid grid-cols-[4rem_1fr_1fr] items-center gap-x-2 gap-y-2 text-sm">
           <span />
           <span className="text-xs text-[var(--content-ink-dim)]">1.ª respuesta</span>
@@ -1472,12 +1479,15 @@ function ConfiguracionTab() {
           El cambio afecta a los tickets nuevos. Los que ya existen conservan el plazo con el que
           nacieron, para que una edición no los venza de golpe.
         </p>
+        </fieldset>
+        {slaLocked && <SlaLockedNote />}
       </Plate>
 
       <Plate className="space-y-3 p-4 lg:col-span-2">
         <h3 className="font-display text-sm font-semibold text-[var(--content-ink)]">
           Jornada laboral
         </h3>
+        <fieldset disabled={slaLocked} className="space-y-3 disabled:opacity-60">
         <div className="flex flex-wrap items-center gap-1.5">
           {[1, 2, 3, 4, 5, 6, 7].map((day) => {
             const active = draft.businessHours.days.includes(day);
@@ -1529,6 +1539,7 @@ function ConfiguracionTab() {
             className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
           />
         </div>
+        </fieldset>
         <TimezoneSelect
           value={draft.businessHours.timezone}
           onChange={(timezone) => patch({ businessHours: { ...draft.businessHours, timezone } })}
@@ -1543,6 +1554,7 @@ function ConfiguracionTab() {
         <h3 className="font-display text-sm font-semibold text-[var(--content-ink)]">
           Días festivos
         </h3>
+        <fieldset disabled={slaLocked} className="space-y-3 disabled:opacity-60">
         <div className="flex gap-2">
           <input
             type="date"
@@ -1589,6 +1601,8 @@ function ConfiguracionTab() {
             ))}
           </ul>
         )}
+        </fieldset>
+        {slaLocked && <SlaLockedNote />}
       </Plate>
 
       {/* Sin la tarjeta de límites (RRHH), los cierres ocupan la fila entera. */}
@@ -1910,5 +1924,27 @@ function AreaSelect({
       )}
       {!error && note && <p className="mt-1.5 text-xs text-amber">{note}</p>}
     </div>
+  );
+}
+
+/** Bajo los ajustes que el plan no deja cambiar: por qué y dónde se cambia. */
+function SlaLockedNote() {
+  const { me } = useAuth();
+
+  return (
+    <p className="flex items-start gap-1.5 text-xs text-[var(--content-ink-dim)]">
+      <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>
+        Tu plan usa los plazos y la jornada por defecto.{" "}
+        {me?.role === "admin" ? (
+          <Link to={PLAN_PATH} className="font-medium text-accent-ink underline-offset-2 hover:underline">
+            Mejora tu plan
+          </Link>
+        ) : (
+          "El administrador puede mejorar el plan"
+        )}{" "}
+        para configurarlos.
+      </span>
+    </p>
   );
 }

@@ -36,6 +36,7 @@ import { getSettings } from "../settings/settings.service";
 import { routeParam } from "../tickets/ticket.access";
 import { csvFile, csvRow, sendCsv } from "../tickets/ticket.csv";
 import { checkLowStock, receiveStock, shortageMessage, takeStock, type LeanSparePart } from "./stock";
+import { requireFeature } from "../billing/guard";
 
 /**
  * Plan A4: el almacén de repuestos de cada área. Lo ve el área (y RRHH y el
@@ -43,6 +44,10 @@ import { checkLowStock, receiveStock, shortageMessage, takeStock, type LeanSpare
  * supervisor. Consumos y devoluciones no se registran aquí: salen de una OT.
  */
 const router = Router();
+
+// El inventario de repuestos es del plan Profesional en adelante (plan SaaS §4.2).
+// Con ruta: el router se monta en `/api/v1` y sin ella frenaría todo lo demás.
+router.use("/spare-parts", requireFeature("spareParts"));
 
 const oid = (value: string) => new Types.ObjectId(value);
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

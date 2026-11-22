@@ -50,6 +50,7 @@ import {
   updateTicket,
 } from "../api/tickets";
 import { useAuth } from "../auth/AuthContext";
+import { useHasFeature } from "../auth/plan";
 import { Avatar, AvatarStack } from "../components/Avatar";
 import { AreaTag, PriorityBadge, StatusBadge } from "../components/badges";
 import { SlaTimeline } from "../components/SlaTimeline";
@@ -1501,8 +1502,11 @@ function AssignTicketsModal({
   const ordered = sortMembers(members, order);
   const available = members.filter((member) => member.availability.state === "available");
 
+  // Plan SaaS F2: el reparto automático es del plan Profesional en adelante.
+  const autoAssignInPlan = useHasFeature("autoAssign");
+
   const canAutoAssign =
-    onAutoAssign !== undefined && tickets.length > 1 && unassigned.length > 0 && available.length > 0;
+    autoAssignInPlan && onAutoAssign !== undefined && tickets.length > 1 && unassigned.length > 0 && available.length > 0;
 
   const what =
     tickets.length === 1

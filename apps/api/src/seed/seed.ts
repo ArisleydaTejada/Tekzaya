@@ -30,6 +30,11 @@ import { User } from "../models/user.model";
 import { AREAS, INCIDENT_TICKETS, TICKET_TEMPLATES, USERS } from "./catalog";
 import { printMaintenanceSummary, seedMaintenance } from "./maintenance";
 import { createRandom } from "./random";
+import type { PlanCode } from "@tekzaya/shared";
+import { Subscription, SubscriptionEvent, UsageCounter } from "../models/billing.models";
+import { assignPlan } from "../modules/billing/subscription.service";
+import { AGENT_FILTER } from "../modules/billing/usage";
+import { seedPlans } from "./plans";
 
 /** Contraseña común de los datos de demostración. Cambiar antes de cualquier uso real. */
 const DEMO_PASSWORD = "Tekzaya2026!";
@@ -43,10 +48,12 @@ interface Company {
   name: string;
   emailDomain: string;
   totalTickets: number;
+  /** Plan SaaS F2: la demo en Profesional y la segunda en Básico, para ver los candados. */
+  plan: PlanCode;
 }
 const COMPANIES: Company[] = [
-  { slug: "demo", name: "Tekzaya Demo", emailDomain: "tekzaya.com", totalTickets: 100 },
-  { slug: "beta", name: "Beta Industrial", emailDomain: "beta.com", totalTickets: 40 },
+  { slug: "demo", name: "Tekzaya Demo", emailDomain: "tekzaya.com", totalTickets: 100, plan: "pro" },
+  { slug: "beta", name: "Beta Industrial", emailDomain: "beta.com", totalTickets: 40, plan: "basic" },
 ];
 const DAYS_OF_HISTORY = 90;
 
@@ -606,6 +613,12 @@ async function main(): Promise<void> {
   // Una base sembrada antes de la multiempresa conserva los índices únicos
   // globales (`name_1` en áreas): la segunda empresa chocaría con ellos.
   await alignIndexes();
+  await runAsPlatform(async () => {
+    await Subscription.deleteMany({});
+    await SubscriptionEvent.deleteMany({});
+    await UsageCounter.deleteMany({});
+  });
+  await seedPlans();
 
   for (const company of COMPANIES) {
     const tenant = await Tenant.create({
@@ -615,6 +628,11 @@ async function main(): Promise<void> {
       timezone: env.COMPANY_TIMEZONE,
     });
     await runAsTenant(tenant._id, () => seedCompany(company));
+    // La semilla escribe directo en los modelos, sin pasar por los límites: una
+    // empresa puede quedar por encima de su plan, como tras bajar de plan (§4.4).
+    const agents = await runAsTenant(tenant._id, async () => await User.countDocuments(AGENT_FILTER));
+    await assignPlan(tenant._id, company.plan, { seats: agents, now });
+    console.log(`  plan ${company.plan}, ${agents} técnicos`);
   }
 
   // Referencia para `npm run seed:refresh`, que adelanta las fechas días después.

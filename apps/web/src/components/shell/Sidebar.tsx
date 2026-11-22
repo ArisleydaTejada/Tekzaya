@@ -4,9 +4,11 @@ import {
   BoxIcon,
   BuildingIcon,
   CalendarIcon,
+  CardIcon,
   ChartIcon,
   ClipboardIcon,
   GaugeNavIcon,
+  LockIcon,
   LogOutIcon,
   PanelIcon,
   PlusIcon,
@@ -26,6 +28,7 @@ import { useQuery } from "@tanstack/react-query";
 import { listTickets, ticketKeys } from "../../api/tickets";
 import { listWorkOrders, workOrderKeys } from "../../api/workOrders";
 import { useAuth } from "../../auth/AuthContext";
+import { PLAN_PATH, useHasFeature } from "../../auth/plan";
 import { LogoLockup, LogoMark } from "../Logo";
 import { Tooltip } from "../Tooltip";
 import { SidebarSearch } from "./SidebarSearch";
@@ -62,6 +65,8 @@ const REQUESTER_NAV_ITEMS = [
 const ADMIN_ITEMS = [
   { to: "/administracion/usuarios", label: "Usuarios", icon: UsersIcon, adminOnly: false },
   { to: "/administracion/areas", label: "Áreas y categorías", icon: BuildingIcon, adminOnly: true },
+  // Plan SaaS F2: la facturación es del administrador de la empresa.
+  { to: PLAN_PATH, label: "Plan y facturación", icon: CardIcon, adminOnly: true },
 ];
 
 /**
@@ -162,6 +167,7 @@ function NavItem({
   count,
   countLabel = (n: number) => `${n} pendientes`,
   collapsed,
+  locked = false,
 }: {
   to: string;
   label: string;
@@ -171,6 +177,8 @@ function NavItem({
   /** Qué cuenta el número, para el lector de pantalla: solo, se leía "Tickets2". */
   countLabel?: (count: number) => string;
   collapsed: boolean;
+  /** Función fuera del plan: se ve con candado y lleva a la pantalla que explica qué plan la incluye. */
+  locked?: boolean;
 }) {
   const activeCount = count ?? 0;
 
@@ -179,7 +187,7 @@ function NavItem({
       <NavLink
         to={to}
         // Plegada solo queda el icono: el nombre lo pone la etiqueta.
-        aria-label={collapsed ? label : undefined}
+        aria-label={collapsed || locked ? `${label}${locked ? ", no incluido en tu plan" : ""}` : undefined}
         className={({ isActive: active }) =>
           `group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
             collapsed ? "justify-center" : ""
@@ -198,6 +206,7 @@ function NavItem({
             {!collapsed && (
               <>
                 <span className="flex-1">{label}</span>
+                {locked && <LockIcon className="h-3.5 w-3.5 text-[var(--rail-ink-dim)]" aria-hidden="true" />}
                 {badge && activeCount > 0 && (
                   <span
                     title={countLabel(activeCount)}
@@ -235,6 +244,7 @@ export function SidebarContent({ collapsed, onToggle }: SidebarContentProps) {
   const seesWorkOrders = Boolean(me && (isAdmin || me.hasGlobalReadAccess || me.maintainsAssets));
   const myOpenOrders = useMyOpenWorkOrderCount(seesWorkOrders);
   const navigate = useNavigate();
+  const hasSpareParts = useHasFeature("spareParts");
 
   return (
     <div className="flex h-full flex-col gap-5 overflow-y-auto px-3 py-5">
@@ -304,7 +314,9 @@ export function SidebarContent({ collapsed, onToggle }: SidebarContentProps) {
           />
         )}
         {/* El almacén es del área que mantiene equipos, igual que sus órdenes. */}
-        {seesWorkOrders && <NavItem to="/repuestos" label="Repuestos" icon={BoxIcon} collapsed={collapsed} />}
+        {seesWorkOrders && (
+          <NavItem to="/repuestos" label="Repuestos" icon={BoxIcon} collapsed={collapsed} locked={!hasSpareParts} />
+        )}
         {/* Los planes preventivos también son del área que mantiene equipos (plan A5). */}
         {seesWorkOrders && <NavItem to="/preventivos" label="Preventivos" icon={CalendarIcon} collapsed={collapsed} />}
       </nav>

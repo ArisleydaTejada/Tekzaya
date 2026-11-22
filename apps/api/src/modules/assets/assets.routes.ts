@@ -36,6 +36,7 @@ import { csvFile, csvRow, sendCsv } from "../tickets/ticket.csv";
 import { routeParam } from "../tickets/ticket.access";
 import { assetRefOf, assetScopeFilter, custodianSearch, loadVisibleAsset, photoIdsOf, seesOtherAreasAssets, type LeanAsset } from "./asset.access";
 import { hydrateAssets, todayKey, toAssetView } from "./asset.view";
+import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 
 const router = Router();
 
@@ -315,6 +316,7 @@ router.post("/assets", validateBody(createAssetInput), async (req, res) => {
     throw new AppError(403, "forbidden", "Solo el supervisor del área responsable da de alta sus equipos");
   }
   await assertReferences(input);
+  await assertWithinLimit("assets");
 
   const _id = new Types.ObjectId();
   const { photoIds = [], ...fields } = input;
@@ -336,6 +338,7 @@ router.post("/assets", validateBody(createAssetInput), async (req, res) => {
     data: { status: "operational" },
   });
 
+  await checkLimitAlerts("assets");
   const asset = (await Asset.findById(_id).lean()) as LeanAsset;
   res.status(201).json(await detailOf(asset, actor));
 });

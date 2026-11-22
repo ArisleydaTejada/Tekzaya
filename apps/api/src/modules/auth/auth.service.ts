@@ -4,6 +4,7 @@ import { Asset } from "../../models/maintenance.models";
 import { Tenant } from "../../models/tenant.model";
 import { User } from "../../models/user.model";
 import { requireTenantId } from "../../tenancy/context";
+import { entitlementsOf } from "../billing/entitlements";
 import { AppError } from "../../middleware/errors";
 
 export const MAX_LOGIN_ATTEMPTS = 5;
@@ -14,10 +15,12 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
   const user = await User.findById(userId).lean();
   if (!user) throw new AppError(401, "unauthenticated", "Tu cuenta ya no existe");
 
-  const [area, maintained, tenant] = await Promise.all([
+  const tenantId = requireTenantId("Perfil");
+  const [area, maintained, tenant, entitlements] = await Promise.all([
     Area.findById(user.areaId).lean(),
     Asset.exists({ areaId: user.areaId }),
-    Tenant.findById(requireTenantId("Perfil")).select("slug name").lean(),
+    Tenant.findById(tenantId).select("slug name").lean(),
+    entitlementsOf(tenantId),
   ]);
 
   return {
@@ -28,6 +31,7 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
     areaName: area?.name ?? "Sin área",
     maintainsAssets: user.role !== "requester" && Boolean(maintained),
     ...(tenant ? { tenant: { id: String(tenant._id), slug: tenant.slug, name: tenant.name } } : {}),
+    entitlements,
     role: user.role ?? "employee",
     isAreaSupervisor: user.isAreaSupervisor ?? false,
     hasGlobalReadAccess: user.hasGlobalReadAccess ?? false,

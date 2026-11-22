@@ -18,6 +18,7 @@ import {
   UserIcon,
   UserPlusIcon,
   WrenchIcon,
+  CardIcon,
 } from "../components/icons";
 import { notificationLink } from "./notificationLink";
 
@@ -75,6 +76,7 @@ const TYPE_ICON: Record<NotificationType, IconType> = {
   warranty_expiring: ShieldIcon,
   repeated_failures: WrenchIcon,
   demo_request: UserPlusIcon,
+  plan_limit: CardIcon,
 };
 
 /**

@@ -35,6 +35,7 @@ import { todayKey } from "../assets/asset.view";
 import { routeParam } from "../tickets/ticket.access";
 import { OPEN_WORK_ORDER } from "../workOrders/workOrder.lifecycle";
 import { coverageFilter, type LeanPlan } from "./plan.rounds";
+import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 
 /**
  * Plan A5: planes preventivos y su calendario. Los ve el área que mantiene los
@@ -290,6 +291,7 @@ router.post("/maintenance-plans", validateBody(createPlanInput), async (req, res
   if (input.mode === "from_last" && input.startsOn < today) {
     throw new AppError(422, "validation_error", "Un plan que cuenta desde el último mantenimiento empieza hoy o después");
   }
+  await assertWithinLimit("preventivePlans");
   const settings = await getSettings();
   const plan = await MaintenancePlan.create({
     title: input.title,
@@ -305,6 +307,7 @@ router.post("/maintenance-plans", validateBody(createPlanInput), async (req, res
     isActive: true,
     createdById: actor.id,
   });
+  await checkLimitAlerts("preventivePlans");
   await sendPlan(res, plan._id, actor, 201);
 });
 
@@ -365,6 +368,7 @@ router.post("/maintenance-plans/:id/resume", async (req, res) => {
       throw new AppError(409, "asset_retired", "El equipo está dado de baja: este plan ya no puede reanudarse");
     }
   }
+  if (!plan.isActive) await assertWithinLimit("preventivePlans");
 
   const today = await companyToday();
   const nextDueAt =

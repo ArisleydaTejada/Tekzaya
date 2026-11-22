@@ -1,5 +1,5 @@
 import { AppToaster } from "./components/AppToaster";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
@@ -17,6 +17,8 @@ import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import { RealtimeProvider } from "./realtime/RealtimeContext";
 import { ThemeProvider } from "./theme/ThemeContext";
+import { RequireFeature } from "./components/PlanLocked";
+import { handlePlanError } from "./lib/planErrors";
 
 /*
  * La página pública, el login y los enlaces de acceso van en el paquete
@@ -60,7 +62,9 @@ function AppLoading() {
   return <div role="status" aria-label="Cargando" className="min-h-dvh bg-[var(--content-bg)]" />;
 }
 
-const queryClient = new QueryClient({
+const queryClient: QueryClient = new QueryClient({
+  // Plan SaaS F2: un límite del plan, en cualquier pantalla, ofrece el camino para mejorarlo.
+  mutationCache: new MutationCache({ onError: (error) => handlePlanError(error, queryClient) }),
   defaultOptions: {
     queries: { refetchOnWindowFocus: false, retry: 1 },
   },
@@ -102,8 +106,18 @@ export default function App() {
                       {/* Las ve el área que mantiene el equipo; al resto la API le da 404. */}
                       <Route path="/ordenes" element={<OrdenesPage />} />
                       <Route path="/ordenes/:number" element={<OrdenDetailPage />} />
-                      <Route path="/repuestos" element={<RepuestosPage />} />
-                      <Route path="/repuestos/:number" element={<RepuestoDetailPage />} />
+                      {/* Plan SaaS F2: el inventario es del plan Profesional en adelante. */}
+                      <Route
+                        element={
+                          <RequireFeature
+                            feature="spareParts"
+                            description="Lleva el stock de repuestos, cárgalos a las órdenes de trabajo y recibe avisos cuando bajan del mínimo."
+                          />
+                        }
+                      >
+                        <Route path="/repuestos" element={<RepuestosPage />} />
+                        <Route path="/repuestos/:number" element={<RepuestoDetailPage />} />
+                      </Route>
                       <Route path="/preventivos" element={<PreventivosPage />} />
                       <Route path="/mantenimiento" element={<MantenimientoPage />} />
                       {/* Usuarios y configuración los llevan el administrador y RRHH;

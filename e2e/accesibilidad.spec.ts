@@ -179,6 +179,13 @@ const PAGES: {
     },
   },
   {
+    // Plan SaaS F2: plan actual, barras de uso y comparación de planes.
+    name: "administración · plan y facturación",
+    path: "/administracion/plan",
+    role: "admin",
+    ready: (page) => expect(page.getByRole("heading", { name: "Uso frente a límites" })).toBeVisible(),
+  },
+  {
     name: "preventivos · planes",
     path: "/preventivos",
     role: "supervisor",

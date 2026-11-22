@@ -37,8 +37,15 @@ import { canReportMaintenance } from "./reports.maintenance";
 import { buildResponse, listTicketsOfPeriod } from "./reports.tickets";
 import { listWorkOrdersOfPeriod } from "./reports.workOrders";
 import { AppError } from "../../middleware/errors";
+import { requireFeature } from "../billing/guard";
 
 const router = Router();
+
+/**
+ * Las plantillas son de todos los planes; armar, guardar y editar reportes
+ * propios, del Profesional en adelante (plan SaaS §4.2).
+ */
+const customReports = requireFeature("customReports");
 
 /**
  * Alcance y ventana, resueltos **desde la sesión** en cada consulta. Es el punto que
@@ -74,7 +81,7 @@ router.get("/reports", async (_req, res) => {
   res.json(response);
 });
 
-router.post("/reports", validateBody(createReportInput), async (req, res) => {
+router.post("/reports", customReports, validateBody(createReportInput), async (req, res) => {
   res.status(201).json(await createReport(req.body as CreateReportInput, res.locals.actor));
 });
 
@@ -223,7 +230,7 @@ router.get("/reports/:id", async (_req, res) => {
   res.json(await getReport(routeParam(_req.params["id"]), res.locals.actor));
 });
 
-router.put("/reports/:id", validateBody(updateReportInput), async (req, res) => {
+router.put("/reports/:id", customReports, validateBody(updateReportInput), async (req, res) => {
   const updated = await updateReport(
     routeParam(req.params["id"]),
     req.body as UpdateReportInput,
@@ -232,7 +239,7 @@ router.put("/reports/:id", validateBody(updateReportInput), async (req, res) => 
   res.json(updated);
 });
 
-router.post("/reports/:id/duplicate", async (req, res) => {
+router.post("/reports/:id/duplicate", customReports, async (req, res) => {
   res.status(201).json(await duplicateReport(routeParam(req.params["id"]), res.locals.actor));
 });
 

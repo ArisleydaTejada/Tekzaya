@@ -63,6 +63,7 @@ import {
 import { closeRound } from "../plans/plan.rounds";
 import { checkLowStock, shortageMessage, takeStock } from "../spareParts/stock";
 import { hydrateWorkOrders, toWorkOrderDetail, toWorkOrderListItem } from "./workOrder.view";
+import { requireFeature } from "../billing/guard";
 
 /**
  * Plan A3: órdenes de trabajo. El estado se mueve solo por las transiciones de
@@ -72,6 +73,10 @@ import { hydrateWorkOrders, toWorkOrderDetail, toWorkOrderListItem } from "./wor
  * orden que se completa en paralelo no reciba cargos después de cerrada.
  */
 const router = Router();
+
+// Cargar repuestos a una orden usa el inventario: sin él en el plan, la orden
+// sigue funcionando con costos externos y mano de obra.
+const sparePartsInPlan = requireFeature("spareParts");
 
 const oid = (value: string) => new Types.ObjectId(value);
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -417,7 +422,7 @@ router.post("/work-orders/:id/take", async (req, res) => {
 // ── Repuestos ─────────────────────────────────────────────────
 
 /** El almacén del área que mantiene el equipo, con las piezas de ese equipo primero. */
-router.get("/work-orders/:id/part-options", async (req, res) => {
+router.get("/work-orders/:id/part-options", sparePartsInPlan, async (req, res) => {
   const actor = res.locals.actor;
   const order = await loadVisibleWorkOrder(routeParam(req.params["id"]), actor);
   assertCanWork(order, actor);
@@ -447,7 +452,7 @@ router.get("/work-orders/:id/part-options", async (req, res) => {
  * no lo dejan en -1, uno de los dos recibe 409. El costo unitario se congela en
  * la OT con el promedio de ese momento.
  */
-router.post("/work-orders/:id/parts", validateBody(addWorkOrderPartInput), async (req, res) => {
+router.post("/work-orders/:id/parts", sparePartsInPlan, validateBody(addWorkOrderPartInput), async (req, res) => {
   const actor = res.locals.actor;
   const input = req.body as AddWorkOrderPartInput;
   const order = await loadVisibleWorkOrder(routeParam(req.params["id"]), actor);
@@ -519,7 +524,7 @@ router.delete("/work-orders/:id/parts/:usageId", async (req, res) => {
  * de ir a hacerlo, si hay lo que hace falta. Volver a prever la misma pieza
  * cambia su cantidad en vez de repetirla.
  */
-router.put("/work-orders/:id/required-parts", validateBody(setRequiredPartInput), async (req, res) => {
+router.put("/work-orders/:id/required-parts", sparePartsInPlan, validateBody(setRequiredPartInput), async (req, res) => {
   const actor = res.locals.actor;
   const input = req.body as SetRequiredPartInput;
   const order = await loadVisibleWorkOrder(routeParam(req.params["id"]), actor);

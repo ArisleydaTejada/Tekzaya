@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { entitlements } from "./billing";
 import { tenantSummary } from "./tenant";
 import { user } from "./user";
 
@@ -24,6 +25,8 @@ export const meResponse = user.extend({
   maintainsAssets: z.boolean().default(false),
   /** La empresa de la sesión (plan SaaS F1). */
   tenant: tenantSummary.optional(),
+  /** Plan, límites y funciones de la empresa (plan SaaS F2). La web no decide por su cuenta. */
+  entitlements: entitlements.optional(),
 });
 export type MeResponse = z.infer<typeof meResponse>;
 

@@ -18,6 +18,7 @@ import type { LeanTicket, TicketDoc } from "../tickets/ticket.access";
 import { recomputeSlaForPriority } from "../tickets/ticket.lifecycle";
 import { allowCall, cacheKey, remember } from "./ai.cache";
 import { aiProvider } from "./ai.provider";
+import { aiQuota } from "../billing/usage";
 
 /** Mínimo de texto para que preguntar valga la pena (spec §6.2, IA-1). */
 const MIN_TEXT_LENGTH = 20;
@@ -25,8 +26,11 @@ const MIN_TEXT_LENGTH = 20;
 const SUGGESTION_TTL_MS = 5 * 60_000;
 
 export async function aiStatus(): Promise<AiStatus> {
-  const settings = await getSettings();
-  return { configured: aiProvider().configured, enabled: settings.aiEnabled };
+  const [settings, quota] = await Promise.all([getSettings(), aiQuota()]);
+  // Un plan sin IA o un cupo agotado se ven como "sin IA": la interfaz no
+  // ofrece lo que la API va a contestar con `null` (plan SaaS §4.2).
+  const withinQuota = quota.limit === null || quota.used < quota.limit;
+  return { configured: aiProvider().configured && withinQuota, enabled: settings.aiEnabled, quota };
 }
 
 /** ¿Está esta función encendida y hay con qué llamarla? */

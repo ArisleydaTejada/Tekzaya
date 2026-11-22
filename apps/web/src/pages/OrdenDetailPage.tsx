@@ -52,6 +52,7 @@ import { Plate } from "../components/Plate";
 import { OverdueTag, RequiredPartStatus, WorkOrderStatusBadge, WorkOrderTypeTag } from "../components/workOrders";
 import { formatDateTime, formatDay, formatMinutes, formatQuantity, formatWhen } from "../lib/format";
 import { useOnOpen } from "../lib/useOnOpen";
+import { useHasFeature } from "../auth/plan";
 
 const inputClass =
   "w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent";
@@ -81,6 +82,7 @@ async function resolveOriginTicket(order: WorkOrderDetail, ticket: OriginTicket,
 
 /** Ficha de la OT (plan A3). El costo lo recalcula el servidor; aquí solo se muestra. */
 export default function OrdenDetailPage() {
+  const sparePartsInPlan = useHasFeature("spareParts");
   const { number = "" } = useParams();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -229,7 +231,10 @@ export default function OrdenDetailPage() {
             </Plate>
           )}
 
-          <PartsSection order={order} editable={permissions.work && open} onSaved={saved} />
+          {/* Plan SaaS F2: sin inventario en el plan no se cargan repuestos; lo ya cargado se sigue viendo. */}
+          {(sparePartsInPlan || partRows(order).length > 0) && (
+            <PartsSection order={order} editable={sparePartsInPlan && permissions.work && open} onSaved={saved} />
+          )}
           <ExternalSection order={order} editable={permissions.work && open} onSaved={saved} />
         </div>
 

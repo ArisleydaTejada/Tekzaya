@@ -178,7 +178,7 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 - [x] Prueba de Socket.IO: un evento de A no llega a un cliente de B (`realtime/realtime.tenancy.test.ts`).
 - [x] Los jobs respetan el horario de cada empresa (dos empresas con zonas horarias distintas) (`jobs/forEachTenant.test.ts`).
 - [x] Migración probada sobre una copia de la base de desarrollo: dos pasadas, la segunda sin cambios.
-- [ ] La suite actual (Vitest y Playwright) sigue en verde. Vitest sí, salvo `seed/maintenance.test.ts › el stock es la suma de sus movimientos`, que ya fallaba antes de F1. Falta correr Playwright.
+- [x] La suite actual (Vitest y Playwright) sigue en verde: 554 pruebas de Vitest y los 101 recorridos de Playwright. La prueba de stock quedó corregida en `242383d`. Los 7 fallos de Playwright venían de `e2e/aiMocks.ts`, al que le faltaba `reportDraft` (lo añadió la IA en reportes, `6efb74d`). No eran una regresión de F1.
 
 ---
 
@@ -273,7 +273,8 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 
 - **`entitlements(tenant)`** en `shared`: une el plan y los `limitsOverride` en un solo objeto. La API y la web usan la misma función. `GET /me` lo devuelve para que la web no decida por su cuenta.
 - **`requireFeature("customReports")`** y **`assertWithinLimit("agents")`** en las rutas que crean cosas (usuario técnico, área, activo, plan preventivo, repuesto, adjunto, llamada a IA).
-- **Técnico = usuario con rol `employee` y estado activo.** Desactivar a uno libera su lugar. Los solicitantes no cuentan.
+- **Técnico = usuario que no es solicitante y no está desactivado.** Cuentan los administradores, porque también atienden, y las invitaciones pendientes. Si no contaran, se podría invitar a cualquier número de personas y pasar el límite cuando aceptaran. Desactivar a uno libera su lugar; reactivarlo o pasarlo de solicitante a técnico lo vuelve a ocupar. Los solicitantes no cuentan.
+- **Empresa sin plan asignado** (interna o anterior a F2): sin límites y con todas las funciones. Es lo que permite que las pruebas y los datos de F1 sigan funcionando igual. La migración `002-plans.ts` asigna un plan a las que no tienen.
 - **Al llegar al límite:** no se borra ni se bloquea lo que ya existe. Solo se impide crear más, con un mensaje claro y un botón para mejorar el plan.
 - **Funciones fuera del plan** (por ejemplo, repuestos en Básico): la entrada del menú se ve con un candado y lleva a una pantalla que explica qué plan la incluye.
 - **Al bajar de plan:** si la empresa usa más de lo que permite el plan nuevo, se avisa antes de confirmar y se le dan 14 días para ajustarse.
@@ -281,10 +282,27 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 
 ### 4.5 Definición de listo
 
-- [ ] Plan, precios y límites se siembran desde un archivo (`seed/plans.ts`) y la consola los puede editar.
-- [ ] Pruebas por límite: crear el técnico n.º 6 en Básico → 402 `limit_reached`.
-- [ ] Pruebas por función: `GET /spare-parts` en Básico → 403 `feature_not_in_plan`.
-- [ ] Pantalla **Administración → Plan y facturación** en `apps/web`: plan actual, uso frente a límites (barras) y botón para cambiar de plan.
+- [x] Plan, precios y límites se siembran desde un archivo: el catálogo vive en `packages/shared/src/billing.ts` y `seed/plans.ts` lo siembra (`npm run seed:plans`). La semilla deja `demo` en Profesional y `beta` en Básico. *La edición desde la consola llega con F5.*
+- [x] Pruebas por límite: crear el técnico n.º 6 en Básico → 402 `limit_reached` (`modules/billing/billing.test.ts`). También áreas, almacenamiento, reactivaciones, cupo de IA y avisos.
+- [x] Pruebas por función: `GET /spare-parts` en Básico → 403 `feature_not_in_plan`. También reportes propios y SLA configurable.
+- [x] Pantalla **Administración → Plan y facturación** en `apps/web`: plan actual, uso frente a límites (barras), calculadora de precio y comparación de planes con lo que sobraría al bajar (`e2e/15-plan.spec.ts`). *El botón para cambiar de plan queda como "próximamente": se conecta con la página de pago en F4.*
+
+**Cómo se aplica cada límite y función en F2:**
+
+| Qué | Dónde |
+|---|---|
+| Técnicos | `POST /users`, y `PATCH /users/:id` al reactivar o al dejar de ser solicitante |
+| Áreas | `POST /admin/areas` y reactivar un área |
+| Activos | `POST /assets` (los dados de baja no cuentan) |
+| Preventivos | `POST /maintenance-plans` y reanudar uno (los pausados no cuentan) |
+| Almacenamiento | `POST /attachments`, con el tamaño real del archivo |
+| IA | Cada llamada al proveedor gasta una acción (`UsageCounter`). Sin cupo, responde `null` y `/ai/status` se apaga: es el corte suave |
+| Repuestos | `/spare-parts/*` y cargar repuestos a una OT. En la web, candado en el menú y pantalla que explica qué plan lo incluye |
+| Reportes propios | Crear, editar y duplicar reportes guardados. Las plantillas siguen disponibles |
+| SLA configurable | `PATCH /settings` rechaza cambios en plazos, jornada o festivos. Guardar sin cambios y cambiar la zona horaria siguen permitidos |
+| Asignación automática | Solo en la interfaz: el reparto se calcula en el navegador y se guarda con las asignaciones normales |
+
+**Pendiente para fases siguientes:** los avisos por correo del 80 % y del 100 % (en F2 son avisos dentro de la app, uno por mes y umbral) llegan con el correo de §6. El plazo de 14 días al bajar de plan, que hoy solo se anuncia en la comparación (`downgradeConflicts`), se aplica cuando el cambio de plan sea real, en F4.
 
 ---
 

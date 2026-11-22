@@ -23,6 +23,7 @@ import { User } from "../../models/user.model";
 import { notify, supervisorsOf } from "../notifications/notifications.service";
 import { routeParam, type TicketDoc } from "../tickets/ticket.access";
 import { applyStatusChange, recordSystemEvent } from "../tickets/ticket.lifecycle";
+import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 import { issueAccessLink } from "./accessLinks.service";
 
 const router = Router();
@@ -141,6 +142,10 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
     throw new AppError(422, "role_outside_service_area", ROLE_OUTSIDE_SERVICE_AREA);
   }
 
+  // Los solicitantes son ilimitados; quien atiende ocupa un lugar del plan.
+  const isAgent = input.role !== "requester";
+  if (isAgent) await assertWithinLimit("agents");
+
   // Nace "invitada" y sin contraseña: la elige la persona al abrir el enlace, así
   // que el administrador nunca conoce la contraseña de nadie (spec §10.4).
   const created = await User.create({
@@ -155,6 +160,7 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
 
   const link = await issueAccessLink(String(created._id), "invite");
   const [user] = await listAdminUsers({ _id: created._id });
+  if (isAgent) await checkLimitAlerts("agents");
 
   res.status(201).json({ user, link });
 });
@@ -239,6 +245,8 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
   if (!user) throw new AppError(404, "not_found", "Esa persona no existe");
 
   assertMayGrant(actor, input, { role: user.get("role") });
+  const occupiesSeat = () => user.get("role") !== "requester" && user.get("status") !== "disabled";
+  const wasAgent = occupiesSeat();
 
   // Quedarse sin administrador deja el sistema sin quien lo administre, y no hay
   // forma de recuperarlo desde la propia aplicación.
@@ -333,7 +341,12 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
     }
   }
 
+  // Reactivar a alguien o sacarlo de solicitante le vuelve a dar un lugar de técnico.
+  const becomesAgent = !wasAgent && occupiesSeat();
+  if (becomesAgent) await assertWithinLimit("agents");
+
   await user.save();
+  if (becomesAgent) await checkLimitAlerts("agents");
   const [updated] = await listAdminUsers({ _id: user._id });
   res.json({ user: updated, releasedTickets: released });
 });

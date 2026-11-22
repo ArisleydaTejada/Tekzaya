@@ -503,3 +503,12 @@ export function MessageIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+export function CardIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" width={20} height={20} {...base} {...props}>
+      <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
+      <path d="M3 10h18M7 15h3" />
+    </svg>
+  );
+}

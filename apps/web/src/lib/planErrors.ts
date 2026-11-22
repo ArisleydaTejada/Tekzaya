@@ -1,0 +1,29 @@
+import { FEATURE_NOT_IN_PLAN, LIMIT_REACHED, type MeResponse } from "@tekzaya/shared";
+import type { QueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { ApiRequestError } from "../api/client";
+import { ME_QUERY_KEY } from "../auth/AuthContext";
+import { PLAN_PATH } from "../auth/plan";
+
+/**
+ * Al chocar con el plan (402 `limit_reached`, 403 `feature_not_in_plan`) cada
+ * formulario muestra su error como siempre; esto suma un aviso con el camino
+ * para mejorar el plan (plan SaaS §4.4). Al administrador, con el botón; al
+ * resto, con a quién pedírselo.
+ */
+export function handlePlanError(error: Error, queryClient: QueryClient): void {
+  if (!(error instanceof ApiRequestError)) return;
+
+  if (error.code !== LIMIT_REACHED && error.code !== FEATURE_NOT_IN_PLAN) return;
+
+  const me = queryClient.getQueryData<MeResponse | null>(ME_QUERY_KEY);
+  const isAdmin = me?.role === "admin";
+  toast(error.message, {
+    id: "plan-limit",
+    ...(isAdmin
+      ? { action: { label: "Ver planes", onClick: () => window.location.assign(PLAN_PATH) } }
+      : { description: "Pídele al administrador de tu empresa que mejore el plan." }),
+  });
+  // Tras un límite, el uso cambió: que la pantalla del plan no muestre datos viejos.
+  void queryClient.invalidateQueries({ queryKey: ["billing"] });
+}

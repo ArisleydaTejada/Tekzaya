@@ -15,6 +15,7 @@ import authRoutes from "./modules/auth/auth.routes";
 import healthRoutes from "./modules/health/health.routes";
 import demoRoutes from "./modules/demo/demo.routes";
 import avatarRoutes from "./modules/me/avatar.routes";
+import billingRoutes from "./modules/billing/billing.routes";
 import meRoutes from "./modules/me/me.routes";
 import notificationsRoutes from "./modules/notifications/notifications.routes";
 import reportsRoutes from "./modules/reports/reports.routes";
@@ -67,6 +68,7 @@ export function createApp() {
   app.use("/api/v1", requireAuth, sparePartsRoutes);
   app.use("/api/v1", requireAuth, plansRoutes);
   app.use("/api/v1", requireAuth, maintenanceRoutes);
+  app.use("/api/v1", requireAuth, billingRoutes);
 
   app.use(notFound);
   app.use(errorHandler);

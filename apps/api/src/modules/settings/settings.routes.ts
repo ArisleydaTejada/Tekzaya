@@ -1,4 +1,5 @@
 import {
+  FEATURE_NOT_IN_PLAN,
   canManageSettings,
   canManageSystem,
   SYSTEM_ONLY_SETTINGS,
@@ -9,9 +10,37 @@ import { Router, type RequestHandler } from "express";
 import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
 import { Settings, settingsId } from "../../models/support.models";
+import { hasFeature } from "../billing/guard";
 import { getSettings, invalidateSettingsCache } from "./settings.service";
 
 const router = Router();
+
+/** JSON con las claves ordenadas: para comparar sin que importe el orden. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+}
+
+/**
+ * Plazos, horario y festivos propios son del plan Profesional en adelante (plan
+ * SaaS §4.2). La pantalla manda la configuración entera al guardar, así que solo
+ * se rechaza lo que cambia; la zona horaria es de la empresa y no del plan.
+ */
+function changesSlaPolicy(input: UpdateSettingsInput, current: Awaited<ReturnType<typeof getSettings>>): boolean {
+  const shape = updateSettingsInput.shape;
+  const differs = (next: unknown, saved: unknown) => canonical(next) !== canonical(saved);
+  if (input.slaPolicies && differs(input.slaPolicies, shape.slaPolicies.parse(current.slaPolicies))) return true;
+  if (input.holidays && differs([...input.holidays].sort(), [...current.holidays].sort())) return true;
+  if (input.businessHours) {
+    const { timezone: _a, ...next } = input.businessHours;
+    const { timezone: _b, ...saved } = shape.businessHours.unwrap().parse(current.businessHours);
+    if (differs(next, saved)) return true;
+  }
+  return false;
+}
 
 /**
  * El administrador y el supervisor de RRHH, igual para leer que para escribir: de
@@ -47,6 +76,13 @@ router.patch("/settings", requireSettingsManager, validateBody(updateSettingsInp
 
   // Puede llegar solo uno de los dos plazos, así que se compara con el guardado.
   const current = await getSettings();
+  if (changesSlaPolicy(input, current) && !(await hasFeature("customSla"))) {
+    throw new AppError(
+      403,
+      FEATURE_NOT_IN_PLAN,
+      "Los plazos, el horario y los festivos propios no están incluidos en tu plan. Mejora tu plan para cambiarlos.",
+    );
+  }
   const reminder = input.onHoldReminderDays ?? current.onHoldReminderDays;
   const autoClose = input.onHoldAutoCloseDays ?? current.onHoldAutoCloseDays;
   if (autoClose < reminder) {

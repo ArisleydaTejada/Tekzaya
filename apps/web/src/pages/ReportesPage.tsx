@@ -38,13 +38,14 @@ import { useAuth } from "../auth/AuthContext";
 import { PageHeader } from "../components/PageHeader";
 import { Plate } from "../components/Plate";
 import { ActionAnchor } from "../components/ActionButton";
-import { ChevronDownIcon, DownloadIcon, ChartIcon, PlusIcon, XIcon } from "../components/icons";
+import { ChevronDownIcon, DownloadIcon, ChartIcon, LockIcon, PlusIcon, XIcon } from "../components/icons";
 import { TicketsOfPeriod } from "./reportes/TicketsOfPeriod";
 import { WidgetCard } from "./reportes/WidgetCard";
 import { ReportPrompt } from "./reportes/ReportPrompt";
 import { WidgetEditor } from "./reportes/WidgetEditor";
 import { WorkOrdersOfPeriod, type WorkOrderListFilters } from "./reportes/WorkOrdersOfPeriod";
 import { allOf, oneOf } from "../lib/oneOf";
+import { useHasFeature } from "../auth/plan";
 
 /** Reporte que se está viendo: una plantilla abierta, uno guardado o un lienzo nuevo. */
 interface Draft extends ReportDefinition {
@@ -82,6 +83,7 @@ function readRailOpen(): boolean {
 }
 
 export default function ReportesPage() {
+  const customReports = useHasFeature("customReports");
   const { me } = useAuth();
   const queryClient = useQueryClient();
   const [railOpen, setRailOpen] = useState(readRailOpen);
@@ -374,13 +376,26 @@ export default function ReportesPage() {
               >
                 <PlusIcon className="h-3.5 w-3.5" /> Añadir gráfica
               </button>
-              <button
-                onClick={save}
-                disabled={createMutation.isPending || updateMutation.isPending}
-                className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-              >
-                {draft.id ? (draft.dirty ? "Guardar cambios" : "Guardado") : "Guardar reporte"}
-              </button>
+              {customReports ? (
+                <button
+                  onClick={save}
+                  disabled={createMutation.isPending || updateMutation.isPending}
+                  className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {draft.id ? (draft.dirty ? "Guardar cambios" : "Guardado") : "Guardar reporte"}
+                </button>
+              ) : (
+                // Plan SaaS F2: las plantillas son de todos; guardar reportes propios, del Profesional.
+                <button
+                  onClick={() =>
+                    setError("Guardar reportes propios no está incluido en tu plan. Puedes usar las plantillas y exportarlas.")
+                  }
+                  aria-label="Guardar reporte, no incluido en tu plan"
+                  className="flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] px-3 py-1.5 text-xs font-semibold text-[var(--content-ink-dim)]"
+                >
+                  <LockIcon className="h-3.5 w-3.5" aria-hidden="true" /> Guardar reporte
+                </button>
+              )}
               {/* El único interruptor del panel, y vive en el lienzo: plegado,
                   dentro del panel no quedaría nada que pulsar para volver. */}
               <button
@@ -391,7 +406,7 @@ export default function ReportesPage() {
               >
                 <ChartIcon className="h-3.5 w-3.5 -scale-x-100" /> Reportes
               </button>
-              {draft.id && (
+              {draft.id && customReports && (
                 <button
                   onClick={() => setDraft({ ...draft, id: undefined, title: `${draft.title} (copia)`, dirty: true })}
                   className="rounded-lg border border-[var(--content-border)] px-2.5 py-1.5 text-xs font-medium text-[var(--content-ink)]"

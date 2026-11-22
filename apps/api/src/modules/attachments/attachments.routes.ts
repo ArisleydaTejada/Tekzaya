@@ -12,6 +12,7 @@ import { assetRefOf } from "../assets/asset.access";
 import { workOrderRefOf } from "../workOrders/workOrder.access";
 import { refOf, routeParam, type LeanTicket } from "../tickets/ticket.access";
 import { pathOf, storeUpload } from "./attachments.service";
+import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 
 const router = Router();
 
@@ -45,8 +46,13 @@ router.post("/attachments", (req, res, next) => {
       return;
     }
 
-    void storeUpload(file.buffer, file.originalname, res.locals.actor.id)
-      .then((stored) => res.status(201).json(stored))
+    // El espacio de adjuntos es un límite del plan (plan SaaS §4.2).
+    void assertWithinLimit("storage", file.size)
+      .then(() => storeUpload(file.buffer, file.originalname, res.locals.actor.id))
+      .then(async (stored) => {
+        await checkLimitAlerts("storage");
+        res.status(201).json(stored);
+      })
       .catch(next);
   }));
 });

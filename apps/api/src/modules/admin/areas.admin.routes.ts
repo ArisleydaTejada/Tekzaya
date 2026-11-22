@@ -19,6 +19,7 @@ import { Area } from "../../models/area.model";
 import { Ticket } from "../../models/ticket.model";
 import { User } from "../../models/user.model";
 import { routeParam } from "../tickets/ticket.access";
+import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 
 const router = Router();
 
@@ -90,6 +91,7 @@ router.post("/admin/areas", validateBody(createAreaInput), async (req, res) => {
   if (await Area.exists({ name: input.name })) {
     throw new AppError(409, "name_taken", "Ya existe un área con ese nombre");
   }
+  await assertWithinLimit("areas");
 
   await Area.create({
     name: input.name,
@@ -99,6 +101,7 @@ router.post("/admin/areas", validateBody(createAreaInput), async (req, res) => {
     receivesTickets: input.receivesTickets,
     categories: input.categories.map((name) => ({ name, isActive: true })),
   });
+  await checkLimitAlerts("areas");
 
   res.status(201).json({ items: await listAdminAreas() });
 });
@@ -112,6 +115,9 @@ router.patch("/admin/areas/:id", validateBody(updateAreaInput), async (req, res)
       throw new AppError(409, "name_taken", "Ya existe un área con ese nombre");
     }
   }
+
+  // Reactivar un área vuelve a ocupar un lugar del plan.
+  if (input.isActive === true && area.get("isActive") === false) await assertWithinLimit("areas");
 
   // Desactivar un área con trabajo vivo dejaría esos tickets sin quien los
   // atienda y sin forma de transferirlos hacia ella.

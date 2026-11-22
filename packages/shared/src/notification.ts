@@ -36,6 +36,8 @@ export const NOTIFICATION_TYPES = [
   "repeated_failures",
   // Página pública: alguien pidió una demo.
   "demo_request",
+  // Plan SaaS F2: la empresa se acerca al límite de su plan o lo alcanzó.
+  "plan_limit",
 ] as const;
 
 export const notificationType = z.enum(NOTIFICATION_TYPES);
@@ -70,6 +72,7 @@ export const NOTIFICATION_TONE: Record<NotificationType, "red" | "amber" | "acce
   warranty_expiring: "amber",
   repeated_failures: "red",
   demo_request: "accent",
+  plan_limit: "amber",
 };
 
 export const notificationView = z.object({

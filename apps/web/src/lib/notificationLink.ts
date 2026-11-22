@@ -5,6 +5,7 @@ import {
   formatWorkOrderNumber,
   type NotificationView,
 } from "@tekzaya/shared";
+import { PLAN_PATH } from "../auth/plan";
 
 /** La ruta a la que lleva un aviso, o `null` si no apunta a nada (alguien se marcó ausente, por ejemplo). */
 export function notificationLink(item: NotificationView): string | null {
@@ -15,6 +16,9 @@ export function notificationLink(item: NotificationView): string | null {
   if (item.sparePartNumber) return `/repuestos/${formatSparePartNumber(item.sparePartNumber)}`;
 
   if (item.assetNumber) return `/activos/${formatAssetNumber(item.assetNumber)}`;
+
+  // Los avisos de límite del plan solo los recibe el administrador.
+  if (item.type === "plan_limit") return PLAN_PATH;
 
   return null;
 }
