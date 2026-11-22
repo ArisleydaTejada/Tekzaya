@@ -22,7 +22,7 @@ import {
   StockMovement,
   WorkOrder,
 } from "../models/maintenance.models";
-import { Notification, Settings, SETTINGS_ID } from "../models/support.models";
+import { Notification, Settings, settingsId } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
 import { DisabledAiProvider, setAiProvider } from "../modules/ai/ai.provider";
@@ -91,7 +91,7 @@ afterAll(disconnect);
 describe("semilla del módulo 2", () => {
   it("no toca los datos del módulo 1", async () => {
     expect(await Ticket.find().sort({ number: 1 }).lean()).toEqual(ticketsBefore);
-    const settings = await Settings.findById(SETTINGS_ID).lean();
+    const settings = await Settings.findById(settingsId()).lean();
     expect(settings?.slaPolicies).toEqual(DEFAULT_SETTINGS.slaPolicies);
     expect(settings?.businessHours).toEqual(DEFAULT_SETTINGS.businessHours);
   });

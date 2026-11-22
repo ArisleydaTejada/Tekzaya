@@ -1,5 +1,7 @@
 import { AVAILABILITY_STATES, AWAY_REASONS, DEFAULT_SETTINGS } from "@tekzaya/shared";
 import { model, Schema } from "mongoose";
+import { requireTenantId } from "../tenancy/context";
+import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 // ── attachments ───────────────────────────────────────────────
 const attachmentSchema = new Schema(
@@ -24,9 +26,10 @@ const attachmentSchema = new Schema(
   },
   { timestamps: true },
 );
-attachmentSchema.index({ ticketId: 1 });
-attachmentSchema.index({ uploaderId: 1, ticketId: 1 });
+attachmentSchema.index({ tenantId: 1, ticketId: 1 });
+attachmentSchema.index({ tenantId: 1, uploaderId: 1, ticketId: 1 });
 
+attachmentSchema.plugin(tenantPlugin);
 export const Attachment = model("Attachment", attachmentSchema, "attachments");
 
 // ── notifications ─────────────────────────────────────────────
@@ -45,8 +48,9 @@ const notificationSchema = new Schema(
   },
   { timestamps: true },
 );
-notificationSchema.index({ userId: 1, createdAt: -1 });
+notificationSchema.index({ tenantId: 1, userId: 1, createdAt: -1 });
 
+notificationSchema.plugin(tenantPlugin);
 export const Notification = model("Notification", notificationSchema, "notifications");
 
 // ── availability_logs ─────────────────────────────────────────
@@ -59,8 +63,9 @@ const availabilityLogSchema = new Schema({
   to: { type: Date },
   changedById: { type: Schema.Types.ObjectId, ref: "User" },
 });
-availabilityLogSchema.index({ userId: 1, from: -1 });
+availabilityLogSchema.index({ tenantId: 1, userId: 1, from: -1 });
 
+availabilityLogSchema.plugin(tenantPlugin);
 export const AvailabilityLog = model(
   "AvailabilityLog",
   availabilityLogSchema,
@@ -68,12 +73,15 @@ export const AvailabilityLog = model(
 );
 
 // ── settings ──────────────────────────────────────────────────
-// Documento único: se guarda con _id fijo para no poder duplicarlo.
-export const SETTINGS_ID = "app";
+// Un documento por empresa, con el id de la empresa como _id: no se puede duplicar
+// y se encuentra sin índice (plan SaaS §3.5).
+export function settingsId(): string {
+  return String(requireTenantId("Configuración"));
+}
 
 const settingsSchema = new Schema(
   {
-    _id: { type: String, default: SETTINGS_ID },
+    _id: { type: String, default: settingsId },
     slaPolicies: { type: Schema.Types.Mixed, default: () => DEFAULT_SETTINGS.slaPolicies },
     businessHours: { type: Schema.Types.Mixed, default: () => DEFAULT_SETTINGS.businessHours },
     holidays: { type: [String], default: [] },
@@ -91,4 +99,5 @@ const settingsSchema = new Schema(
   { timestamps: true, _id: false },
 );
 
+settingsSchema.plugin(tenantPlugin);
 export const Settings = model("Settings", settingsSchema, "settings");

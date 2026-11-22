@@ -14,16 +14,23 @@ import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
 import { ACCESS_COOKIE, verifyAccessToken } from "../modules/auth/tokens";
 import { refOf, type LeanTicket } from "../modules/tickets/ticket.access";
+import { requireTenantId, runAsTenant } from "../tenancy/context";
+import { tenantFromHeaders } from "../tenancy/resolveTenant";
 
 /**
  * Las salas son las tres del spec §12. Con nombres construidos por estas funciones
  * y nunca a mano: una sala mal escrita no falla, simplemente no entrega nada, y eso
  * es lo más difícil de notar en un sistema de avisos.
+ *
+ * Todas llevan delante la empresa (plan SaaS §3.5): aunque los ids no se repiten,
+ * la barrera queda explícita y un evento de una empresa no puede llegar a otra.
+ * Al emitir, la empresa sale del contexto en curso.
  */
-const room = {
-  user: (userId: string) => `user:${userId}`,
-  area: (areaId: string) => `area:${areaId}`,
-  ticket: (ticketId: string) => `ticket:${ticketId}`,
+const prefix = (tenantId?: string) => `t:${tenantId ?? String(requireTenantId("Tiempo real"))}`;
+export const room = {
+  user: (userId: string, tenantId?: string) => `${prefix(tenantId)}:user:${userId}`,
+  area: (areaId: string, tenantId?: string) => `${prefix(tenantId)}:area:${areaId}`,
+  ticket: (ticketId: string, tenantId?: string) => `${prefix(tenantId)}:ticket:${ticketId}`,
 };
 
 /**
@@ -34,6 +41,7 @@ const room = {
 let io: Server | null = null;
 
 interface SocketIdentity {
+  tenantId: string;
   userId: string;
   areaId: string;
   isRequester: boolean;
@@ -73,21 +81,27 @@ export function attachRealtime(server: HttpServer): Server {
 
   // El actor se vuelve a leer de la base, igual que en `requireAuth`: una cuenta
   // desactivada no mantiene abierto un canal de avisos por tener la cookie viva.
+  // La empresa se averigua igual que en HTTP, por el host o la cabecera, y el
+  // token tiene que ser de ella.
   io.use((socket, next) => {
-    const userId = identify(socket);
-    if (!userId) {
-      next(new Error("unauthenticated"));
-      return;
-    }
-    void User.findById(userId)
-      .select("areaId status role")
-      .lean()
-      .then((user) => {
-        if (!user || user.status !== "active") {
+    void tenantFromHeaders(socket.handshake.headers)
+      .then((tenant) =>
+        runAsTenant(tenant._id, async () => {
+          const userId = identify(socket);
+          if (!userId) return null;
+          const user = await User.findById(userId).select("areaId status role").lean();
+          if (!user || user.status !== "active") return null;
+          return { tenantId: String(tenant._id), userId, user };
+        }),
+      )
+      .then((found) => {
+        if (!found) {
           next(new Error("unauthenticated"));
           return;
         }
+        const { tenantId, userId, user } = found;
         socket.data = {
+          tenantId,
           userId,
           areaId: String(user.areaId),
           isRequester: user.role === "requester",
@@ -99,41 +113,42 @@ export function attachRealtime(server: HttpServer): Server {
 
   io.on("connection", (socket) => {
     const identity = socket.data as SocketIdentity;
-    void socket.join(room.user(identity.userId));
+    void socket.join(room.user(identity.userId, identity.tenantId));
     // La sala del área lleva la actividad de todos sus tickets: el solicitante,
     // que no la atiende, solo escucha la suya y la de sus tickets.
-    if (!identity.isRequester) void socket.join(room.area(identity.areaId));
+    if (!identity.isRequester) void socket.join(room.area(identity.areaId, identity.tenantId));
 
     // Entrar en la sala de un ticket se comprueba contra el motor de permisos: si
     // no, cualquiera escucharía la actividad de un ticket ajeno pidiendo su id.
     socket.on(REALTIME_COMMANDS.watchTicket, (ticketId: unknown) => {
       if (typeof ticketId !== "string") return;
-      void Ticket.findById(ticketId)
-        .select("areaId requesterId createdById assigneeIds status additionalRequesterIds")
-        .lean()
-        .then(async (ticket) => {
-          if (!ticket) return;
-          const actor = await User.findById(identity.userId)
-            .select("areaId role isAreaSupervisor hasGlobalReadAccess")
-            .lean();
-          if (!actor) return;
-          const allowed = canViewTicket(
-            {
-              id: identity.userId,
-              areaId: String(actor.areaId),
-              role: actor.role ?? "employee",
-              isAreaSupervisor: actor.isAreaSupervisor ?? false,
-              hasGlobalReadAccess: actor.hasGlobalReadAccess ?? false,
-            },
-            refOf(ticket as LeanTicket),
-          );
-          if (allowed) await socket.join(room.ticket(ticketId));
-        })
-        .catch(() => undefined);
+      // Los eventos del socket llegan fuera de cualquier petición: se abre la
+      // empresa del socket para que el ticket se busque solo dentro de ella.
+      void runAsTenant(identity.tenantId, async () => {
+        const ticket = await Ticket.findById(ticketId)
+          .select("areaId requesterId createdById assigneeIds status additionalRequesterIds")
+          .lean();
+        if (!ticket) return;
+        const actor = await User.findById(identity.userId)
+          .select("areaId role isAreaSupervisor hasGlobalReadAccess")
+          .lean();
+        if (!actor) return;
+        const allowed = canViewTicket(
+          {
+            id: identity.userId,
+            areaId: String(actor.areaId),
+            role: actor.role ?? "employee",
+            isAreaSupervisor: actor.isAreaSupervisor ?? false,
+            hasGlobalReadAccess: actor.hasGlobalReadAccess ?? false,
+          },
+          refOf(ticket as LeanTicket),
+        );
+        if (allowed) await socket.join(room.ticket(ticketId, identity.tenantId));
+      }).catch(() => undefined);
     });
 
     socket.on(REALTIME_COMMANDS.unwatchTicket, (ticketId: unknown) => {
-      if (typeof ticketId === "string") void socket.leave(room.ticket(ticketId));
+      if (typeof ticketId === "string") void socket.leave(room.ticket(ticketId, identity.tenantId));
     });
   });
 

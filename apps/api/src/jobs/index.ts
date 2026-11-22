@@ -3,6 +3,7 @@ import { wallClockIn } from "@tekzaya/shared";
 import { env } from "../config/env";
 import { getSettings } from "../modules/settings/settings.service";
 import { runAvailabilityReturn } from "./availability.job";
+import { forEachTenant } from "./forEachTenant";
 import { runLifecycleJobs } from "./lifecycle.job";
 import { runMaintenanceAlerts } from "./maintenanceAlerts.job";
 import { PREVENTIVE_HOUR, runPreventiveJob } from "./preventive.job";
@@ -15,7 +16,8 @@ import { runSlaWatch } from "./sla.job";
  */
 async function safely(name: string, task: () => Promise<unknown>): Promise<void> {
   try {
-    const result = await task();
+    // Cada trabajo corre por empresa, con su configuración (plan SaaS §3.5).
+    const result = await forEachTenant(name, task);
     console.log(`[job:${name}]`, result);
   } catch (error) {
     // Un trabajo que falla no puede tumbar el proceso: el siguiente ciclo

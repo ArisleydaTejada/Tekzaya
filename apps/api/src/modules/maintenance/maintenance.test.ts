@@ -36,6 +36,7 @@ async function seedFailures(assetId: Types.ObjectId, daysAgo: number[], status =
   await WorkOrder.collection.insertMany(
     await Promise.all(
       daysAgo.map(async (days) => ({
+        tenantId: fixture.tenantId,
         number: await nextNumber("work_order"),
         type: "corrective",
         title: "No imprime",
@@ -136,6 +137,7 @@ describe("panel de mantenimiento (plan A6)", () => {
     const asset = await seedAsset();
     const preventive = async (scheduledFor: string, status: string) =>
       WorkOrder.collection.insertOne({
+        tenantId: fixture.tenantId,
         number: await nextNumber("work_order"),
         type: "preventive",
         title: "Limpieza",

@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 import { env } from "../config/env";
+import { Tenant } from "../models/tenant.model";
+import { runAsTenant } from "../tenancy/context";
 import { printMaintenanceSummary, seedMaintenance } from "./maintenance";
 
 /**
@@ -11,7 +13,11 @@ import { printMaintenanceSummary, seedMaintenance } from "./maintenance";
 async function main(): Promise<void> {
   console.log(`Conectando a ${env.MONGODB_URI}`);
   await mongoose.connect(env.MONGODB_URI);
-  const summary = await seedMaintenance(new Date());
+  // La empresa de DEV_TENANT, o la que se pase: `npm run seed:maintenance -- beta`.
+  const slug = process.argv[2] ?? env.DEV_TENANT;
+  const tenant = await Tenant.findOne({ slug }).lean();
+  if (!tenant) throw new Error(`No existe la empresa «${slug}»: ejecuta primero npm run seed.`);
+  const summary = await runAsTenant(tenant._id, () => seedMaintenance(new Date()));
   printMaintenanceSummary(summary, summary.workOrders);
   await mongoose.disconnect();
 }

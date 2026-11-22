@@ -1,4 +1,5 @@
 import { model, Schema } from "mongoose";
+import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 const categorySchema = new Schema(
   {
@@ -11,7 +12,7 @@ const categorySchema = new Schema(
 // Las categorías van embebidas: son pocas y siempre se leen junto al área (spec §11).
 const areaSchema = new Schema(
   {
-    name: { type: String, required: true, unique: true, trim: true },
+    name: { type: String, required: true, trim: true },
     description: { type: String, trim: true },
     color: { type: String, required: true },
     isActive: { type: Boolean, default: true },
@@ -22,4 +23,7 @@ const areaSchema = new Schema(
   { timestamps: true },
 );
 
+// Dos empresas pueden tener cada una su área "IT".
+areaSchema.index({ tenantId: 1, name: 1 }, { unique: true });
+areaSchema.plugin(tenantPlugin);
 export const Area = model("Area", areaSchema, "areas");

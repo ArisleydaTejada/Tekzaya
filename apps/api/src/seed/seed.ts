@@ -17,9 +17,14 @@ import bcrypt from "bcryptjs";
 import mongoose, { Types } from "mongoose";
 import { env } from "../config/env";
 import { Area } from "../models/area.model";
-import { Counter, SEED_CLOCK_ID } from "../models/counter.model";
+import { Counter, counterId, SEED_CLOCK_ID } from "../models/counter.model";
+import { clearMaintenanceData } from "../models/maintenance.models";
+import { Report } from "../models/report.model";
+import { Tenant } from "../models/tenant.model";
+import { runAsPlatform, runAsTenant } from "../tenancy/context";
+import { alignIndexes } from "../tenancy/indexes";
 import { Message } from "../models/message.model";
-import { AvailabilityLog, Notification, Settings, SETTINGS_ID } from "../models/support.models";
+import { Attachment, AvailabilityLog, Notification, Settings, settingsId } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
 import { AREAS, INCIDENT_TICKETS, TICKET_TEMPLATES, USERS } from "./catalog";
@@ -28,7 +33,21 @@ import { createRandom } from "./random";
 
 /** Contraseña común de los datos de demostración. Cambiar antes de cualquier uso real. */
 const DEMO_PASSWORD = "Tekzaya2026!";
-const TOTAL_TICKETS = 100;
+/**
+ * Dos empresas (plan SaaS §3.6): la demo completa y una segunda más pequeña, con
+ * los mismos nombres de áreas y personas. Entrar en una y no ver nada de la otra
+ * es la prueba a simple vista del aislamiento.
+ */
+interface Company {
+  slug: string;
+  name: string;
+  emailDomain: string;
+  totalTickets: number;
+}
+const COMPANIES: Company[] = [
+  { slug: "demo", name: "Tekzaya Demo", emailDomain: "tekzaya.com", totalTickets: 100 },
+  { slug: "beta", name: "Beta Industrial", emailDomain: "beta.com", totalTickets: 40 },
+];
 const DAYS_OF_HISTORY = 90;
 
 const random = createRandom(20260929);
@@ -115,25 +134,12 @@ function createdAtForState(
   return null;
 }
 
-async function main(): Promise<void> {
-  console.log(`Conectando a ${env.MONGODB_URI}`);
-  await mongoose.connect(env.MONGODB_URI);
-
-  console.log("Limpiando colecciones…");
-  await Promise.all([
-    Area.deleteMany({}),
-    User.deleteMany({}),
-    Ticket.deleteMany({}),
-    Message.deleteMany({}),
-    Notification.deleteMany({}),
-    AvailabilityLog.deleteMany({}),
-    Settings.deleteMany({}),
-    Counter.deleteMany({}),
-  ]);
+/** Todo lo de una empresa; corre dentro de su contexto. */
+async function seedCompany(company: Company): Promise<void> {
 
   // ── Ajustes ────────────────────────────────────────────────
   const businessHours = { ...DEFAULT_BUSINESS_HOURS, timezone: env.COMPANY_TIMEZONE };
-  await Settings.create({ ...DEFAULT_SETTINGS, _id: SETTINGS_ID, businessHours });
+  await Settings.create({ ...DEFAULT_SETTINGS, _id: settingsId(), businessHours });
   const calendar: BusinessCalendar = { hours: businessHours, holidays: [] };
   const policies = DEFAULT_SETTINGS.slaPolicies;
 
@@ -161,7 +167,7 @@ async function main(): Promise<void> {
     return {
       _id: new Types.ObjectId(),
       name: seedUser.name,
-      email: seedUser.email,
+      email: seedUser.email.replace("@tekzaya.com", `@${company.emailDomain}`),
       passwordHash,
       areaId: area._id,
       role: seedUser.role,
@@ -450,7 +456,7 @@ async function main(): Promise<void> {
     cancelled: [10 * 24, DAYS_OF_HISTORY * 24],
   };
 
-  for (let i = 0; i < TOTAL_TICKETS - 12; i++) {
+  for (let i = 0; i < company.totalTickets - 12; i++) {
     const status = pickWeighted<TicketStatus>({
       closed: 40,
       resolved: 22,
@@ -547,9 +553,7 @@ async function main(): Promise<void> {
 
   await Ticket.insertMany(built.map((ticket) => ticket.doc));
   await Message.insertMany(built.flatMap((ticket) => ticket.messages));
-  await Counter.create({ _id: "ticket", seq: sequence });
-  // Referencia para `npm run seed:refresh`, que adelanta las fechas días después.
-  await Counter.create({ _id: SEED_CLOCK_ID, seq: now.getTime() });
+  await Counter.create({ _id: counterId("ticket"), seq: sequence });
 
   // ── Resumen ────────────────────────────────────────────────
   const byStatus = await Ticket.aggregate<{ _id: string; count: number }>([
@@ -557,7 +561,7 @@ async function main(): Promise<void> {
     { $sort: { count: -1 } },
   ]);
 
-  console.log("\nDatos semilla creados:");
+  console.log(`\n${company.name} (${company.slug}):`);
   console.log(`  ${areas.length} áreas · ${users.length} usuarios · ${built.length} tickets`);
   console.log(`  Último ticket: ${formatTicketNumber(sequence)}`);
   console.log(`  Zona horaria de la empresa: ${businessHours.timezone}`);
@@ -570,12 +574,59 @@ async function main(): Promise<void> {
   const maintenance = await seedMaintenance(now, { linkTickets: true });
   printMaintenanceSummary(maintenance, maintenance.workOrders);
 
-  console.log(`\n  Contraseña de todas las cuentas: ${DEMO_PASSWORD}`);
-  console.log("  Cuentas destacadas:");
-  console.log("    arisleyda.tejada@tekzaya.com   administradora (IT y Sistemas)");
-  console.log("    daury.guzman@tekzaya.com       supervisor de área (IT y Sistemas)");
-  console.log("    elena.paredes@tekzaya.com      supervisora de RRHH, lectura global");
-  console.log("    diego.castillo@tekzaya.com     empleado (Ventas)");
+  const at = `@${company.emailDomain}`;
+  console.log("\n  Cuentas destacadas:");
+  console.log(`    arisleyda.tejada${at}   administradora (IT y Sistemas)`);
+  console.log(`    daury.guzman${at}       supervisor de área (IT y Sistemas)`);
+  console.log(`    elena.paredes${at}      supervisora de RRHH, lectura global`);
+  console.log(`    diego.castillo${at}     empleado (Ventas)`);
+}
+
+async function main(): Promise<void> {
+  console.log(`Conectando a ${env.MONGODB_URI}`);
+  await mongoose.connect(env.MONGODB_URI);
+
+  console.log("Limpiando colecciones de todas las empresas…");
+  await runAsPlatform(() =>
+    Promise.all([
+      Tenant.deleteMany({}),
+      Area.deleteMany({}),
+      User.deleteMany({}),
+      Ticket.deleteMany({}),
+      Message.deleteMany({}),
+      Notification.deleteMany({}),
+      AvailabilityLog.deleteMany({}),
+      Settings.deleteMany({}),
+      Counter.deleteMany({}),
+      Attachment.deleteMany({}),
+      Report.deleteMany({}),
+      clearMaintenanceData(),
+    ]),
+  );
+  // Una base sembrada antes de la multiempresa conserva los índices únicos
+  // globales (`name_1` en áreas): la segunda empresa chocaría con ellos.
+  await alignIndexes();
+
+  for (const company of COMPANIES) {
+    const tenant = await Tenant.create({
+      slug: company.slug,
+      name: company.name,
+      status: "active",
+      timezone: env.COMPANY_TIMEZONE,
+    });
+    await runAsTenant(tenant._id, () => seedCompany(company));
+  }
+
+  // Referencia para `npm run seed:refresh`, que adelanta las fechas días después.
+  // Es de la plataforma: las dos empresas se sembraron a la vez.
+  await Counter.collection.updateOne(
+    { _id: SEED_CLOCK_ID as never },
+    { $set: { seq: now.getTime() } },
+    { upsert: true },
+  );
+
+  console.log(`\nContraseña de todas las cuentas: ${DEMO_PASSWORD}`);
+  console.log("Sin subdominio se entra en «demo» (DEV_TENANT); la otra, en http://beta.localhost:5173");
 
   await mongoose.disconnect();
 }

@@ -17,3 +17,4 @@ export * from "./report";
 export * from "./realtime";
 export * from "./maintenance";
 export * from "./demoRequest";
+export * from "./tenant";

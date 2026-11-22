@@ -66,6 +66,8 @@ router.get("/areas/:id/members", async (req, res) => {
   if (!isAdmin(actor) && !actor.hasGlobalReadAccess && actor.areaId !== areaId) {
     throw new AppError(403, "forbidden", "Solo puedes consultar los miembros de tu área");
   }
+  // Un área de otra empresa no existe aquí, igual que un id inventado.
+  if (!(await Area.exists({ _id: areaId }))) throw new AppError(404, "not_found", "Esa área no existe");
 
   const members = await User.find({ areaId, status: "active" })
     .select("name avatarUrl availability role")
@@ -116,6 +118,7 @@ router.get("/areas/:id/workload", async (req, res) => {
   if (!isAdmin(actor) && !isAreaMember(actor, areaId)) {
     throw new AppError(403, "forbidden", "Solo puedes consultar la carga de tu área");
   }
+  if (!(await Area.exists({ _id: areaId }))) throw new AppError(404, "not_found", "Esa área no existe");
 
   // Los solicitantes no atienden tickets: no entran en el reparto.
   const members = await User.find({ areaId, status: "active", role: { $ne: "requester" } })

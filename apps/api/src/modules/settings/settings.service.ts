@@ -7,7 +7,9 @@ import {
   type SlaPolicy,
 } from "@tekzaya/shared";
 import { env } from "../../config/env";
-import { Settings, SETTINGS_ID } from "../../models/support.models";
+import { Settings, settingsId } from "../../models/support.models";
+import { Tenant } from "../../models/tenant.model";
+import { currentTenantId } from "../../tenancy/context";
 
 /**
  * Los ajustes se leen en cada creación de ticket y en cada recálculo de SLA, y
@@ -16,12 +18,15 @@ import { Settings, SETTINGS_ID } from "../../models/support.models";
  * el administrador toca la jornada.
  */
 const CACHE_MS = 30_000;
-let cached: { value: SettingsShape; at: number } | null = null;
+/** Una entrada por empresa: cada una tiene su jornada, sus festivos y su SLA. */
+const cache = new Map<string, { value: SettingsShape; at: number }>();
 
 export async function getSettings(): Promise<SettingsShape> {
+  const id = settingsId();
+  const cached = cache.get(id);
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.value;
 
-  const doc = await Settings.findById(SETTINGS_ID).lean();
+  const doc = await Settings.findById(id).lean();
   const value: SettingsShape = doc
     ? {
         slaPolicies: (doc.slaPolicies as SettingsShape["slaPolicies"]) ?? DEFAULT_SETTINGS.slaPolicies,
@@ -41,13 +46,13 @@ export async function getSettings(): Promise<SettingsShape> {
         // Bases sembradas antes del módulo 2 no tienen el bloque: valen los valores por defecto.
         maintenance: maintenanceOf(doc.maintenance),
       }
-    : // Sin semilla todavía: la API arranca igual con los valores del spec §5.3.
+    : // Empresa sin configuración guardada: los valores del spec §5.3 en su zona horaria.
       {
         ...DEFAULT_SETTINGS,
-        businessHours: { ...DEFAULT_SETTINGS.businessHours, timezone: env.COMPANY_TIMEZONE },
+        businessHours: { ...DEFAULT_SETTINGS.businessHours, timezone: await tenantTimezone(id) },
       };
 
-  cached = { value, at: Date.now() };
+  cache.set(id, { value, at: Date.now() });
   return value;
 }
 
@@ -63,9 +68,16 @@ function maintenanceOf(stored: unknown): SettingsShape["maintenance"] {
   return { ...DEFAULT_SETTINGS.maintenance, ...rest };
 }
 
-/** La llama el administrador al guardar la configuración (F4). */
+async function tenantTimezone(tenantId: string): Promise<string> {
+  const tenant = await Tenant.findById(tenantId).select("timezone").lean();
+  return tenant?.timezone ?? env.COMPANY_TIMEZONE;
+}
+
+/** La llama el administrador al guardar la configuración (F4). Sin empresa en contexto, vacía todas. */
 export function invalidateSettingsCache(): void {
-  cached = null;
+  const tenantId = currentTenantId();
+  if (tenantId) cache.delete(String(tenantId));
+  else cache.clear();
 }
 
 export async function getCalendar(): Promise<BusinessCalendar> {

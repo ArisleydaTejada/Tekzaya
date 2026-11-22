@@ -1,7 +1,7 @@
 import { DEFAULT_SETTINGS, type ReportWidget } from "@tekzaya/shared";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Report } from "../../models/report.model";
-import { Settings, SETTINGS_ID } from "../../models/support.models";
+import { Settings, settingsId } from "../../models/support.models";
 import { Ticket } from "../../models/ticket.model";
 import { invalidateSettingsCache } from "../settings/settings.service";
 import { connect, loginAs, resetDatabase, seedTicket, type Fixture } from "../../test/fixtures";
@@ -741,7 +741,7 @@ describe("reportes", () => {
 
     it("respeta el límite de reportes guardados que fija el administrador", async () => {
       await Settings.updateOne(
-        { _id: SETTINGS_ID },
+        { _id: settingsId() },
         { $set: { reportLimits: { ...DEFAULT_SETTINGS.reportLimits, maxSavedReports: 1 } } },
       );
       invalidateSettingsCache();

@@ -11,18 +11,23 @@ import request from "supertest";
 import { createApp } from "../app";
 import { env } from "../config/env";
 import { Area } from "../models/area.model";
-import { Counter } from "../models/counter.model";
+import { Counter, counterId } from "../models/counter.model";
 import { clearMaintenanceData } from "../models/maintenance.models";
 import { Message } from "../models/message.model";
-import { Attachment, AvailabilityLog, Notification, Settings, SETTINGS_ID } from "../models/support.models";
+import { Attachment, AvailabilityLog, Notification, Settings, settingsId } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
+import { Tenant } from "../models/tenant.model";
 import { User } from "../models/user.model";
 import { invalidateSettingsCache } from "../modules/settings/settings.service";
+import { requireTenantId, runAsPlatform, setTestTenant } from "../tenancy/context";
+import { invalidateTenantCache } from "../tenancy/resolveTenant";
 
 export const app = createApp();
 export const PASSWORD = "Prueba1234!";
 
 export interface Fixture {
+  /** La empresa de las pruebas: `env.DEV_TENANT`, así que las peticiones van a ella. */
+  tenantId: Types.ObjectId;
   areas: { it: Types.ObjectId; ventas: Types.ObjectId };
   categories: { redes: Types.ObjectId };
   users: Record<
@@ -39,22 +44,46 @@ export async function disconnect(): Promise<void> {
   await mongoose.disconnect();
 }
 
+/**
+ * Para lo que se inserta con el driver directo (`Model.collection`), que se salta
+ * el plugin de empresa: sin esto el documento quedaría huérfano.
+ */
+export function withTenant<T extends object>(doc: T): T & { tenantId: Types.ObjectId } {
+  return { ...doc, tenantId: requireTenantId() };
+}
+
+/** Empresa nueva, sin datos. */
+export async function createTenant(slug: string, name = slug): Promise<Types.ObjectId> {
+  const tenant = await Tenant.create({ slug, name, timezone: DEFAULT_SETTINGS.businessHours.timezone });
+  return tenant._id;
+}
+
 export async function resetDatabase(): Promise<Fixture> {
-  await Promise.all([
-    Area.deleteMany({}),
-    User.deleteMany({}),
-    Ticket.deleteMany({}),
-    Message.deleteMany({}),
-    Attachment.deleteMany({}),
-    Notification.deleteMany({}),
-    AvailabilityLog.deleteMany({}),
-    Settings.deleteMany({}),
-    Counter.deleteMany({}),
-    clearMaintenanceData(),
-  ]);
+  // Se vacía todo, de todas las empresas: cada archivo empieza de cero.
+  await runAsPlatform(() =>
+    Promise.all([
+      Tenant.deleteMany({}),
+      Area.deleteMany({}),
+      User.deleteMany({}),
+      Ticket.deleteMany({}),
+      Message.deleteMany({}),
+      Attachment.deleteMany({}),
+      Notification.deleteMany({}),
+      AvailabilityLog.deleteMany({}),
+      Settings.deleteMany({}),
+      Counter.deleteMany({}),
+      clearMaintenanceData(),
+    ]),
+  );
+  invalidateTenantCache();
+
+  // Lo que las pruebas hacen directo con los modelos corre en esta empresa; las
+  // peticiones llegan a ella por DEV_TENANT.
+  const tenantId = await createTenant(env.DEV_TENANT, "Empresa de pruebas");
+  setTestTenant(tenantId);
   invalidateSettingsCache();
 
-  await Settings.create({ ...DEFAULT_SETTINGS, _id: SETTINGS_ID });
+  await Settings.create({ ...DEFAULT_SETTINGS, _id: settingsId() });
 
   const redes = new Types.ObjectId();
   const areas = { it: new Types.ObjectId(), ventas: new Types.ObjectId() };
@@ -121,9 +150,9 @@ export async function resetDatabase(): Promise<Fixture> {
     }),
   );
 
-  await Counter.create({ _id: "ticket", seq: 0 });
+  await Counter.create({ _id: counterId("ticket"), seq: 0 });
 
-  return { areas, categories: { redes }, users };
+  return { tenantId, areas, categories: { redes }, users };
 }
 
 /** Sesión iniciada lista para encadenar peticiones; las cookies viajan solas. */
@@ -163,7 +192,7 @@ export async function seedTicket(options: {
   };
   const targets = computeTicketSla(createdAt, DEFAULT_SETTINGS.slaPolicies[priority], calendar);
   const counter = await Counter.findByIdAndUpdate(
-    "ticket",
+    counterId("ticket"),
     { $inc: { seq: 1 } },
     { returnDocument: "after", upsert: true },
   ).lean();

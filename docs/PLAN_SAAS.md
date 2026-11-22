@@ -173,12 +173,12 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 
 ### 3.8 Definición de listo
 
-- [ ] Prueba de aislamiento por cada ruta de la API: un usuario de la empresa A recibe **404** (no 403, para no revelar que existe) al pedir un recurso de B.
-- [ ] Prueba del plugin: consulta sin contexto → error.
-- [ ] Prueba de Socket.IO: un evento de A no llega a un cliente de B.
-- [ ] Los jobs respetan el horario de cada empresa (dos empresas con zonas horarias distintas).
-- [ ] Migración probada sobre una copia de la base de desarrollo, ejecutando las pruebas desde `apps/api`.
-- [ ] La suite actual (Vitest y Playwright) sigue en verde.
+- [x] Prueba de aislamiento por ruta de la API: un usuario de la empresa A recibe **404** (no 403, para no revelar que existe) al pedir un recurso de B. `tenancy/isolation.test.ts` cubre 18 lecturas por id, 12 escrituras, los vínculos entre módulos y las listas.
+- [x] Prueba del plugin: consulta sin contexto → error (`tenancy/tenantPlugin.test.ts`).
+- [x] Prueba de Socket.IO: un evento de A no llega a un cliente de B (`realtime/realtime.tenancy.test.ts`).
+- [x] Los jobs respetan el horario de cada empresa (dos empresas con zonas horarias distintas) (`jobs/forEachTenant.test.ts`).
+- [x] Migración probada sobre una copia de la base de desarrollo: dos pasadas, la segunda sin cambios.
+- [ ] La suite actual (Vitest y Playwright) sigue en verde. Vitest sí, salvo `seed/maintenance.test.ts › el stock es la suma de sus movimientos`, que ya fallaba antes de F1. Falta correr Playwright.
 
 ---
 

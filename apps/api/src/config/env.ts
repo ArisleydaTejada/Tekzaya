@@ -20,6 +20,13 @@ const envSchema = z.object({
   // Solo es el valor inicial; una vez sembrados los ajustes, manda la base de datos.
   COMPANY_TIMEZONE: z.string().refine(isValidTimeZone, "Zona horaria desconocida").default("America/La_Paz"),
 
+  // Multiempresa (plan SaaS §2.2). En producción la empresa sale del subdominio
+  // de ROOT_DOMAIN (`acme.tekzaya.com`). En desarrollo y pruebas, `localhost` no
+  // tiene subdominios: vale `acme.localhost`, la cabecera `X-Tenant` o, si no
+  // llega ninguna, DEV_TENANT.
+  ROOT_DOMAIN: z.string().optional(),
+  DEV_TENANT: z.string().default("demo"),
+
   // Adjuntos: directorio en disco FUERA de lo que sirve el servidor web. Los
   // archivos solo salen por el endpoint protegido GET /attachments/:id (spec §10.4).
   UPLOAD_DIR: z.string().default("uploads"),

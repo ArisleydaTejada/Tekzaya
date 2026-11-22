@@ -14,6 +14,7 @@ import { Message } from "../models/message.model";
 import { AvailabilityLog, Notification, Settings } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
+import { runAsPlatform } from "../tenancy/context";
 
 /**
  * Pone al día los datos de demostración sin volver a sembrar.
@@ -103,7 +104,7 @@ async function main(): Promise<void> {
   console.log(`Conectando a ${env.MONGODB_URI}`);
   await mongoose.connect(env.MONGODB_URI);
 
-  const clock = await Counter.findById(SEED_CLOCK_ID).lean();
+  const clock = await Counter.collection.findOne({ _id: SEED_CLOCK_ID as never });
   // Bases sembradas antes de existir el reloj: los ajustes se crean junto con la semilla.
   const settings = clock ? null : await Settings.findOne().lean();
   const seededAt = clock ? new Date(clock.seq) : (settings?.["createdAt"] as Date | undefined);
@@ -167,7 +168,7 @@ async function main(): Promise<void> {
     },
   ]);
 
-  await Counter.updateOne({ _id: SEED_CLOCK_ID }, { seq: now.getTime() }, { upsert: true });
+  await Counter.collection.updateOne({ _id: SEED_CLOCK_ID as never }, { $set: { seq: now.getTime() } }, { upsert: true });
 
   const overdue = await Ticket.countDocuments({
     status: { $in: LIVE_STATUSES },
@@ -183,7 +184,8 @@ async function main(): Promise<void> {
   await mongoose.disconnect();
 }
 
-main().catch((error: unknown) => {
+// Adelanta las fechas de todas las empresas a la vez: se sembraron juntas.
+runAsPlatform(main).catch((error: unknown) => {
   console.error("No se pudieron actualizar las fechas:", error);
   process.exit(1);
 });

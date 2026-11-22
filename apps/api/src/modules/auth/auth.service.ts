@@ -1,7 +1,9 @@
 import { initialsOf, type MeResponse } from "@tekzaya/shared";
 import { Area } from "../../models/area.model";
 import { Asset } from "../../models/maintenance.models";
+import { Tenant } from "../../models/tenant.model";
 import { User } from "../../models/user.model";
+import { requireTenantId } from "../../tenancy/context";
 import { AppError } from "../../middleware/errors";
 
 export const MAX_LOGIN_ATTEMPTS = 5;
@@ -12,9 +14,10 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
   const user = await User.findById(userId).lean();
   if (!user) throw new AppError(401, "unauthenticated", "Tu cuenta ya no existe");
 
-  const [area, maintained] = await Promise.all([
+  const [area, maintained, tenant] = await Promise.all([
     Area.findById(user.areaId).lean(),
     Asset.exists({ areaId: user.areaId }),
+    Tenant.findById(requireTenantId("Perfil")).select("slug name").lean(),
   ]);
 
   return {
@@ -24,6 +27,7 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
     areaId: String(user.areaId),
     areaName: area?.name ?? "Sin área",
     maintainsAssets: user.role !== "requester" && Boolean(maintained),
+    ...(tenant ? { tenant: { id: String(tenant._id), slug: tenant.slug, name: tenant.name } } : {}),
     role: user.role ?? "employee",
     isAreaSupervisor: user.isAreaSupervisor ?? false,
     hasGlobalReadAccess: user.hasGlobalReadAccess ?? false,

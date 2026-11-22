@@ -26,6 +26,7 @@ import sparePartsRoutes from "./modules/spareParts/spareParts.routes";
 import plansRoutes from "./modules/plans/plans.routes";
 import maintenanceRoutes from "./modules/maintenance/maintenance.routes";
 import workOrdersRoutes from "./modules/workOrders/workOrders.routes";
+import { resolveTenant } from "./tenancy/resolveTenant";
 
 export function createApp() {
   const app = express();
@@ -37,9 +38,13 @@ export function createApp() {
   app.use(cookieParser());
 
   app.use("/api/v1", healthRoutes);
-  app.use("/api/v1", authRoutes);
-  // La página pública pide demos sin sesión.
+  // La página pública pide demos sin sesión ni empresa: es de la plataforma.
   app.use("/api/v1", demoRoutes);
+
+  // De aquí en adelante todo es de una empresa: se averigua cuál y se abre su
+  // contexto antes que nada, también antes de iniciar sesión (plan SaaS §3.2).
+  app.use("/api/v1", resolveTenant);
+  app.use("/api/v1", authRoutes);
 
   // Todo lo que va debajo exige sesión; la autorización fina la aplica cada ruta.
   app.use("/api/v1", requireAuth, meRoutes);

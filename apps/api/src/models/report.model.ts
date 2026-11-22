@@ -1,4 +1,5 @@
 import { model, Schema } from "mongoose";
+import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 /**
  * Se guarda la **definición**, nunca los datos: el reporte abierto mañana refleja
@@ -33,6 +34,7 @@ const reportSchema = new Schema(
 
 // Los reportes son personales y la pestaña "Mis reportes" los lista por lo más
 // reciente; el índice del spec §11 es exactamente ese par.
-reportSchema.index({ ownerId: 1, updatedAt: -1 });
+reportSchema.index({ tenantId: 1, ownerId: 1, updatedAt: -1 });
 
+reportSchema.plugin(tenantPlugin);
 export const Report = model("Report", reportSchema, "reports");

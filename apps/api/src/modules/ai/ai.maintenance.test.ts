@@ -9,8 +9,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { z } from "zod";
 import { nextNumber } from "../../models/counter.model";
 import { Asset, WorkOrder } from "../../models/maintenance.models";
-import { Settings, SETTINGS_ID } from "../../models/support.models";
-import { connect, disconnect, loginAs, resetDatabase, type Fixture } from "../../test/fixtures";
+import { Settings, settingsId } from "../../models/support.models";
+import { connect, disconnect, loginAs, resetDatabase, withTenant, type Fixture } from "../../test/fixtures";
 import { invalidateSettingsCache } from "../settings/settings.service";
 import { clearCache } from "./ai.cache";
 import { DisabledAiProvider, setAiProvider, type AiProvider, type AiRequest } from "./ai.provider";
@@ -105,12 +105,12 @@ async function seedOrders(
         : {}),
     })),
   );
-  await WorkOrder.collection.insertMany(docs);
+  await WorkOrder.collection.insertMany(docs.map(withTenant));
   return docs;
 }
 
 async function turnOff(feature: "replacementAdvice" | "repairEstimate") {
-  await Settings.updateOne({ _id: SETTINGS_ID }, { $set: { [`aiEnabled.${feature}`]: false } });
+  await Settings.updateOne({ _id: settingsId() }, { $set: { [`aiEnabled.${feature}`]: false } });
   invalidateSettingsCache();
 }
 
@@ -142,7 +142,7 @@ describe("sin clave de Gemini, el módulo 2 funciona entero (DoD de A7)", () => 
 
   it("una base guardada antes de A7 trae los interruptores nuevos encendidos", async () => {
     const { replacementAdvice: _a, repairEstimate: _b, ...before } = DEFAULT_SETTINGS.aiEnabled;
-    await Settings.updateOne({ _id: SETTINGS_ID }, { $set: { aiEnabled: before } });
+    await Settings.updateOne({ _id: settingsId() }, { $set: { aiEnabled: before } });
     invalidateSettingsCache();
     const admin = await loginAs(fixture.users.admin.email);
     expect((await admin.get("/api/v1/settings")).body.aiEnabled).toEqual(DEFAULT_SETTINGS.aiEnabled);

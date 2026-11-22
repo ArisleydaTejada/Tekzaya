@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -5,10 +6,9 @@ import path from "node:path";
 import { MAX_AVATAR_BYTES } from "@tekzaya/shared";
 import { Router } from "express";
 import multer from "multer";
-import { uploadDir } from "../../config/env";
 import { AppError } from "../../middleware/errors";
 import { User } from "../../models/user.model";
-import { sniffMimeType } from "../attachments/attachments.service";
+import { sniffMimeType, tenantUploadDir } from "../attachments/attachments.service";
 import { buildMeResponse } from "../auth/auth.service";
 
 const router = Router();
@@ -17,7 +17,7 @@ const router = Router();
  * Las fotos viven aparte de los adjuntos: no pertenecen a ningún ticket y las ve
  * cualquiera con sesión, porque aparecen junto al nombre en toda la aplicación.
  */
-const avatarDir = path.join(uploadDir, "avatars");
+const avatarDir = () => path.join(tenantUploadDir(), "avatars");
 const PREFIX = "/api/v1/avatars/";
 
 const EXTENSION: Record<string, string> = {
@@ -40,11 +40,13 @@ const upload = multer({
 async function removeStored(url: string | undefined | null): Promise<void> {
   if (!url?.startsWith(PREFIX)) return;
   const key = url.slice(PREFIX.length);
-  if (KEY.test(key)) await unlink(path.join(avatarDir, key)).catch(() => undefined);
+  if (KEY.test(key)) await unlink(path.join(avatarDir(), key)).catch(() => undefined);
 }
 
 router.post("/me/avatar", (req, res, next) => {
-  upload.single("file")(req, res, (error: unknown) => {
+  // multer termina en un evento del stream, fuera del contexto de la petición:
+  // `AsyncResource.bind` devuelve el callback a la empresa que lo pidió.
+  upload.single("file")(req, res, AsyncResource.bind((error: unknown) => {
     if (error instanceof multer.MulterError) {
       const message =
         error.code === "LIMIT_FILE_SIZE" ? "La foto supera los 2 MB" : "No se pudo leer la foto";
@@ -74,8 +76,8 @@ router.post("/me/avatar", (req, res, next) => {
     const key = `${randomUUID()}.${ext}`;
 
     void (async () => {
-      await mkdir(avatarDir, { recursive: true });
-      await writeFile(path.join(avatarDir, key), file.buffer);
+      await mkdir(avatarDir(), { recursive: true });
+      await writeFile(path.join(avatarDir(), key), file.buffer);
 
       const previous = await User.findByIdAndUpdate(actorId, { $set: { avatarUrl: `${PREFIX}${key}` } })
         .select("avatarUrl")
@@ -84,7 +86,7 @@ router.post("/me/avatar", (req, res, next) => {
 
       res.json(await buildMeResponse(actorId));
     })().catch(next);
-  });
+  }));
 });
 
 router.delete("/me/avatar", async (_req, res) => {
@@ -100,7 +102,8 @@ router.get("/avatars/:key", async (req, res) => {
   const key = String(req.params["key"] ?? "");
   if (!KEY.test(key)) throw new AppError(404, "not_found", "Esa foto no existe");
 
-  const file = path.join(avatarDir, key);
+  // En la carpeta de la empresa de la sesión: la foto de otra empresa no existe aquí.
+  const file = path.join(avatarDir(), key);
   const info = await stat(file).catch(() => null);
   if (!info) throw new AppError(404, "not_found", "Esa foto no existe");
 

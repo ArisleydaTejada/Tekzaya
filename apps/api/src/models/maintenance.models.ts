@@ -12,6 +12,7 @@ import {
   WORK_ORDER_TYPES,
 } from "@tekzaya/shared";
 import { model, Schema } from "mongoose";
+import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 // Módulo 2 (plan §2). Todos los montos son **centavos enteros** y nada se borra:
 // un activo se da de baja, un repuesto se desactiva, una OT se cancela.
@@ -19,7 +20,7 @@ import { model, Schema } from "mongoose";
 // ── assets ────────────────────────────────────────────────────
 const assetSchema = new Schema(
   {
-    number: { type: Number, required: true, unique: true },
+    number: { type: Number, required: true },
     name: { type: String, required: true, trim: true },
     type: { type: String, enum: ASSET_TYPES, required: true },
     brand: { type: String, trim: true },
@@ -50,11 +51,14 @@ const assetSchema = new Schema(
   },
   { timestamps: true },
 );
-assetSchema.index({ areaId: 1, status: 1 });
-assetSchema.index({ custodianId: 1 });
-assetSchema.index({ usedByAreaId: 1 });
+assetSchema.index({ tenantId: 1, areaId: 1, status: 1 });
+assetSchema.index({ tenantId: 1, custodianId: 1 });
+assetSchema.index({ tenantId: 1, usedByAreaId: 1 });
 assetSchema.index({ name: "text", brand: "text", model: "text", serial: "text" });
 
+// El número es correlativo dentro de cada empresa: la segunda empieza en 1.
+assetSchema.index({ tenantId: 1, number: 1 }, { unique: true });
+assetSchema.plugin(tenantPlugin);
 export const Asset = model("Asset", assetSchema, "assets");
 
 // ── asset_events ──────────────────────────────────────────────
@@ -68,15 +72,16 @@ const assetEventSchema = new Schema({
   ticketId: { type: Schema.Types.ObjectId, ref: "Ticket" },
   data: { type: Schema.Types.Mixed, default: () => ({}) },
 });
-assetEventSchema.index({ assetId: 1, at: 1 });
-assetEventSchema.index({ kind: 1, at: 1 });
+assetEventSchema.index({ tenantId: 1, assetId: 1, at: 1 });
+assetEventSchema.index({ tenantId: 1, kind: 1, at: 1 });
 
+assetEventSchema.plugin(tenantPlugin);
 export const AssetEvent = model("AssetEvent", assetEventSchema, "asset_events");
 
 // ── work_orders ───────────────────────────────────────────────
 const workOrderSchema = new Schema(
   {
-    number: { type: Number, required: true, unique: true },
+    number: { type: Number, required: true },
     type: { type: String, enum: WORK_ORDER_TYPES, required: true },
     title: { type: String, required: true, trim: true },
     description: { type: String },
@@ -143,10 +148,10 @@ const workOrderSchema = new Schema(
   },
   { timestamps: true },
 );
-workOrderSchema.index({ areaId: 1, status: 1 });
-workOrderSchema.index({ assetId: 1, createdAt: -1 });
-workOrderSchema.index({ assigneeIds: 1, status: 1 });
-workOrderSchema.index({ ticketId: 1 }, { sparse: true });
+workOrderSchema.index({ tenantId: 1, areaId: 1, status: 1 });
+workOrderSchema.index({ tenantId: 1, assetId: 1, createdAt: -1 });
+workOrderSchema.index({ tenantId: 1, assigneeIds: 1, status: 1 });
+workOrderSchema.index({ tenantId: 1, ticketId: 1 }, { sparse: true });
 // El trabajo de preventivos puede correr dos veces el mismo día: este índice es lo
 // que impide dos OT para la misma fecha del mismo plan (plan A5). Lleva el activo
 // porque un plan por tipo ("todas las impresoras") genera una OT por equipo en
@@ -156,6 +161,9 @@ workOrderSchema.index(
   { unique: true, partialFilterExpression: { planId: { $exists: true } } },
 );
 
+// El número es correlativo dentro de cada empresa: la segunda empieza en 1.
+workOrderSchema.index({ tenantId: 1, number: 1 }, { unique: true });
+workOrderSchema.plugin(tenantPlugin);
 export const WorkOrder = model("WorkOrder", workOrderSchema, "work_orders");
 
 // ── maintenance_plans ─────────────────────────────────────────
@@ -180,16 +188,17 @@ const maintenancePlanSchema = new Schema(
   },
   { timestamps: true },
 );
-maintenancePlanSchema.index({ isActive: 1, nextDueAt: 1 });
-maintenancePlanSchema.index({ assetId: 1 }, { sparse: true });
-maintenancePlanSchema.index({ areaId: 1, assetType: 1 });
+maintenancePlanSchema.index({ tenantId: 1, isActive: 1, nextDueAt: 1 });
+maintenancePlanSchema.index({ tenantId: 1, assetId: 1 }, { sparse: true });
+maintenancePlanSchema.index({ tenantId: 1, areaId: 1, assetType: 1 });
 
+maintenancePlanSchema.plugin(tenantPlugin);
 export const MaintenancePlan = model("MaintenancePlan", maintenancePlanSchema, "maintenance_plans");
 
 // ── spare_parts ───────────────────────────────────────────────
 const sparePartSchema = new Schema(
   {
-    number: { type: Number, required: true, unique: true },
+    number: { type: Number, required: true },
     name: { type: String, required: true, trim: true },
     areaId: { type: Schema.Types.ObjectId, ref: "Area", required: true },
     unit: { type: String, enum: PART_UNITS, default: "unit" },
@@ -208,9 +217,12 @@ const sparePartSchema = new Schema(
   },
   { timestamps: true },
 );
-sparePartSchema.index({ areaId: 1, isActive: 1 });
+sparePartSchema.index({ tenantId: 1, areaId: 1, isActive: 1 });
 
-sparePartSchema.index({ assetIds: 1 });
+sparePartSchema.index({ tenantId: 1, assetIds: 1 });
+// El número es correlativo dentro de cada empresa: la segunda empieza en 1.
+sparePartSchema.index({ tenantId: 1, number: 1 }, { unique: true });
+sparePartSchema.plugin(tenantPlugin);
 export const SparePart = model("SparePart", sparePartSchema, "spare_parts");
 
 // ── stock_movements ───────────────────────────────────────────
@@ -225,9 +237,10 @@ const stockMovementSchema = new Schema({
   at: { type: Date, required: true },
   reason: { type: String },
 });
-stockMovementSchema.index({ partId: 1, at: 1 });
-stockMovementSchema.index({ workOrderId: 1 }, { sparse: true });
+stockMovementSchema.index({ tenantId: 1, partId: 1, at: 1 });
+stockMovementSchema.index({ tenantId: 1, workOrderId: 1 }, { sparse: true });
 
+stockMovementSchema.plugin(tenantPlugin);
 export const StockMovement = model("StockMovement", stockMovementSchema, "stock_movements");
 
 /** Vacía las colecciones del módulo 2 (semilla y pruebas); no toca las del módulo 1. */

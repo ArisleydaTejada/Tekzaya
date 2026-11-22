@@ -2,7 +2,7 @@ import type { ReportQueryResult, ReportWidget } from "@tekzaya/shared";
 import { Types } from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Asset, AssetEvent, WorkOrder } from "../../models/maintenance.models";
-import { connect, disconnect, loginAs, resetDatabase, type Fixture } from "../../test/fixtures";
+import { connect, disconnect, loginAs, resetDatabase, withTenant, type Fixture } from "../../test/fixtures";
 
 /**
  * Plan A6, DoD: *MTBF, MTTR y disponibilidad de un activo cuadran con un cálculo
@@ -32,7 +32,7 @@ beforeEach(async () => {
   fixture = await resetDatabase();
   printerA = new Types.ObjectId();
   const printerB = new Types.ObjectId();
-  const base = { type: "printer", location: "Piso 2", areaId: fixture.areas.it, createdAt: at("2026-03-02T08:00:00"), updatedAt: new Date() };
+  const base = { tenantId: fixture.tenantId, type: "printer", location: "Piso 2", areaId: fixture.areas.it, createdAt: at("2026-03-02T08:00:00"), updatedAt: new Date() };
   // Las fechas son de marzo: se insertan tal cual, sin que mongoose ponga las de hoy.
   await Asset.collection.insertMany([
     { _id: printerA, number: 1, name: "Impresora A", status: "operational", ...base },
@@ -45,8 +45,9 @@ beforeEach(async () => {
     { assetId: printerA, kind: "failure", at: at("2026-03-06T17:00:00"), workOrderId: failure, data: {} },
     { assetId: printerA, kind: "status_changed", at: at("2026-03-06T17:00:00"), data: { from: "operational", to: "in_repair" } },
     { assetId: printerA, kind: "status_changed", at: at("2026-03-09T09:00:00"), data: { from: "in_repair", to: "operational" } },
-  ]);
+  ].map(withTenant));
   const order = {
+    tenantId: fixture.tenantId,
     areaId: fixture.areas.it,
     assigneeIds: [new Types.ObjectId(fixture.users.agentIt.id)],
     checklist: [],
@@ -226,6 +227,7 @@ describe("órdenes de trabajo del período (plan A6)", () => {
   it("lista lo que tocó la ventana, con los mismos filtros que las gráficas", async () => {
     // Una orden de febrero, ya cerrada: no toca marzo y no sale.
     await WorkOrder.collection.insertOne({
+      tenantId: fixture.tenantId,
       areaId: fixture.areas.it,
       assigneeIds: [],
       checklist: [],

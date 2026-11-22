@@ -8,7 +8,7 @@ import {
 import { Router, type RequestHandler } from "express";
 import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
-import { Settings, SETTINGS_ID } from "../../models/support.models";
+import { Settings, settingsId } from "../../models/support.models";
 import { getSettings, invalidateSettingsCache } from "./settings.service";
 
 const router = Router();
@@ -62,7 +62,7 @@ router.patch("/settings", requireSettingsManager, validateBody(updateSettingsInp
     Object.entries(input).filter(([, value]) => value !== undefined),
   );
 
-  await Settings.findByIdAndUpdate(SETTINGS_ID, { $set: update }, { upsert: true });
+  await Settings.findByIdAndUpdate(settingsId(), { $set: update }, { upsert: true });
   invalidateSettingsCache();
 
   // Los tickets que ya existen conservan su plazo: cambiar la política no puede

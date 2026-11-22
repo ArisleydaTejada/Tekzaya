@@ -25,7 +25,7 @@ import {
 } from "@tekzaya/shared";
 import { Types } from "mongoose";
 import { Area } from "../models/area.model";
-import { Counter } from "../models/counter.model";
+import { Counter, counterId } from "../models/counter.model";
 import {
   Asset,
   AssetEvent,
@@ -36,7 +36,7 @@ import {
   WorkOrder,
 } from "../models/maintenance.models";
 import { Message } from "../models/message.model";
-import { Notification, Settings, SETTINGS_ID } from "../models/support.models";
+import { Notification, Settings, settingsId } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
 import {
@@ -234,7 +234,7 @@ export async function seedMaintenance(
   const chance = (p: number) => random() < p;
 
   // ── Contexto: lo que ya sembró (o usa) el módulo 1 ────────────
-  const settingsDoc = await Settings.findById(SETTINGS_ID).lean();
+  const settingsDoc = await Settings.findById(settingsId()).lean();
   if (!settingsDoc) throw new Error("No hay ajustes: ejecuta primero npm run seed.");
   const hours = settingsDoc.businessHours as BusinessHours;
   const calendar: BusinessCalendar = { hours, holidays: settingsDoc.holidays ?? [] };
@@ -277,7 +277,7 @@ export async function seedMaintenance(
       model.syncIndexes(),
     ),
   );
-  await Counter.deleteMany({ _id: { $in: ["asset", "work_order", "spare_part"] } });
+  await Counter.deleteMany({ _id: { $in: [counterId("asset"), counterId("work_order"), counterId("spare_part")] } });
   await Notification.deleteMany({ type: { $in: MAINTENANCE_NOTIFICATIONS } });
   // Los vínculos de una siembra anterior apuntarían a equipos y OT que ya no existen.
   await Ticket.updateMany(
@@ -287,7 +287,7 @@ export async function seedMaintenance(
   await Message.deleteMany({ type: "system", "systemEvent.kind": { $in: MAINTENANCE_TICKET_EVENTS } });
 
   // Sin tarifa interna: las horas de los técnicos no tienen costo (plan A3).
-  await Settings.updateOne({ _id: SETTINGS_ID }, { $set: { maintenance: DEFAULT_MAINTENANCE_SETTINGS } });
+  await Settings.updateOne({ _id: settingsId() }, { $set: { maintenance: DEFAULT_MAINTENANCE_SETTINGS } });
 
   // ── Fechas en la zona de la empresa ──────────────────────────
   const dayKey = (instant: Date) => {
@@ -1213,9 +1213,9 @@ export async function seedMaintenance(
   await Notification.insertMany(overdueNotices);
   await Notification.insertMany(equipmentNotices);
   await Counter.insertMany([
-    { _id: "asset", seq: assetDocs.length },
-    { _id: "work_order", seq: workOrderDocs.length },
-    { _id: "spare_part", seq: sparePartDocs.length },
+    { _id: counterId("asset"), seq: assetDocs.length },
+    { _id: counterId("work_order"), seq: workOrderDocs.length },
+    { _id: counterId("spare_part"), seq: sparePartDocs.length },
   ]);
 
   // Los tickets ganan su equipo y sus OT, con lo que la conversación habría

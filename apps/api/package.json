@@ -10,6 +10,7 @@
     "seed:refresh": "tsx src/seed/refresh-dates.ts",
     "seed:maintenance": "tsx src/seed/seed-maintenance.ts",
     "perf": "tsx src/perf/perf.ts",
+    "migrate:tenancy": "tsx src/migrations/001-tenancy.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
   },
@@ -39,6 +40,7 @@
     "@types/node": "^24.13.3",
     "@types/node-cron": "^3.0.11",
     "@types/supertest": "^7.2.1",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.3.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.2",

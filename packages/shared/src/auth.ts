@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tenantSummary } from "./tenant";
 import { user } from "./user";
 
 export const loginInput = z.object({
@@ -21,6 +22,8 @@ export const meResponse = user.extend({
    * "Órdenes de trabajo". Las OT son del área responsable del equipo.
    */
   maintainsAssets: z.boolean().default(false),
+  /** La empresa de la sesión (plan SaaS F1). */
+  tenant: tenantSummary.optional(),
 });
 export type MeResponse = z.infer<typeof meResponse>;
 

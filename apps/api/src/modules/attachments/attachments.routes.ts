@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { createReadStream } from "node:fs";
 import { canViewAsset, canViewSpareParts, canViewTicket, canViewWorkOrder, MAX_ATTACHMENT_BYTES } from "@tekzaya/shared";
 import { Router } from "express";
@@ -22,7 +23,9 @@ const upload = multer({
 });
 
 router.post("/attachments", (req, res, next) => {
-  upload.single("file")(req, res, (error: unknown) => {
+  // multer termina en un evento del stream, fuera del contexto de la petición:
+  // `AsyncResource.bind` devuelve el callback a la empresa que lo pidió.
+  upload.single("file")(req, res, AsyncResource.bind((error: unknown) => {
     if (error instanceof multer.MulterError) {
       const message =
         error.code === "LIMIT_FILE_SIZE"
@@ -45,7 +48,7 @@ router.post("/attachments", (req, res, next) => {
     void storeUpload(file.buffer, file.originalname, res.locals.actor.id)
       .then((stored) => res.status(201).json(stored))
       .catch(next);
-  });
+  }));
 });
 
 /**
