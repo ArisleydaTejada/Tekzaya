@@ -26,6 +26,7 @@ export async function mockMaintenanceAi(page: Page): Promise<void> {
           detectIncidents: true,
           replacementAdvice: true,
           repairEstimate: true,
+          reportDraft: true,
         },
       },
     }),
