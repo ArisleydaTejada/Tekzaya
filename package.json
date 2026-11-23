@@ -12,10 +12,11 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently -n api,web,consola -c cyan,magenta,yellow \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:console\"",
+    "dev": "concurrently -n api,web,consola,landing -c cyan,magenta,yellow,green \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:console\" \"npm:dev:landing\"",
     "dev:api": "npm run dev --workspace @tekzaya/api",
     "dev:web": "npm run dev --workspace @tekzaya/web",
     "dev:console": "npm run dev --workspace @tekzaya/console",
+    "dev:landing": "npm run dev --workspace @tekzaya/landing",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",

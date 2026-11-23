@@ -4,7 +4,6 @@ import { MotionConfig } from "motion/react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import {
-  RedirectIfSignedIn,
   RequireAdmin,
   RequireAuth,
   RequireGuest,
@@ -17,7 +16,6 @@ import EncontrarPage from "./pages/EncontrarPage";
 import RegistroPage from "./pages/RegistroPage";
 import VerificarPage from "./pages/VerificarPage";
 import SuplantarPage from "./pages/SuplantarPage";
-import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import { RealtimeProvider } from "./realtime/RealtimeContext";
 import { ThemeProvider } from "./theme/ThemeContext";
@@ -91,9 +89,9 @@ export default function App() {
                 <Suspense fallback={<AppLoading />}>
                 <Routes>
                   {/* Con sesión abierta, la página pública y el login llevan al tablero. */}
-                  <Route element={<RedirectIfSignedIn />}>
-                    <Route path="/" element={<LandingPage />} />
-                  </Route>
+                  {/* La página pública vive aparte (apps/landing, plan SaaS F6): la raíz de la
+                      app de cada empresa es su inicio de sesión, o el tablero si ya hay sesión. */}
+                  <Route path="/" element={<Navigate to="/ingresar" replace />} />
                   <Route element={<RequireGuest />}>
                     <Route path="/ingresar" element={<LoginPage />} />
                   </Route>

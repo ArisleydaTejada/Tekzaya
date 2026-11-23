@@ -137,3 +137,11 @@ describe("buscar mis espacios desde app.", () => {
     expect(sentMail()).toHaveLength(0);
   });
 });
+
+describe("catálogo público (plan SaaS §9.1)", () => {
+  it("la landing lee los planes públicos sin sesión ni empresa", async () => {
+    const plans = (await request(app).get("/api/v1/public/plans").expect(200)).body as { code: string; prices: unknown[] }[];
+    expect(plans.map((plan) => plan.code)).toEqual(["basic", "pro", "enterprise"]);
+    expect(plans[0]!.prices).toHaveLength(2);
+  });
+});

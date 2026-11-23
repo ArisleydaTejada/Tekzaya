@@ -55,7 +55,7 @@ Crea 6 áreas, 15 personas y unos 100 tickets repartidos en los últimos 90 día
 npm run dev
 ```
 
-Levanta la API en `http://localhost:4000`, la web en **http://localhost:5173** y la consola de plataforma en **http://localhost:5175**. Abre la web e inicia sesión.
+Levanta la API en `http://localhost:4000`, la web en **http://localhost:5173**, la consola de plataforma en **http://localhost:5175** y la página pública (landing) en **http://localhost:4321**. Abre la web e inicia sesión.
 
 Si algo no carga, <http://localhost:5173/api/v1/health> dice si la API está viva y si llega a la base (`"db": "connected"`).
 
@@ -183,6 +183,7 @@ apps/
   api/        Express 5 + Mongoose + Socket.IO + node-cron
   web/        React 19 + Vite + Tailwind 4 + TanStack Query + Recharts
   console/    Consola de plataforma (plan SaaS F5), mismo stack que la web
+  landing/    Página pública con precios y registro (plan SaaS F6), en Astro
 packages/
   shared/     Contrato Zod, motor de permisos y motor de SLA (lo usan los dos lados)
 e2e/          Recorridos de la defensa y accesibilidad (Playwright + axe)

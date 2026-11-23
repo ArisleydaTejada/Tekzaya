@@ -13,9 +13,8 @@ test.describe("Recorrido 1 · Acceso", () => {
     await expect(page.getByRole("heading", { name: "Bienvenido de nuevo" })).toBeVisible();
   });
 
-  test("la página principal lleva al inicio de sesión", async ({ page }) => {
+  test("la raíz de la app lleva al inicio de sesión (la página pública es apps/landing)", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("banner").getByRole("link", { name: "Iniciar sesión" }).click();
     await expect(page).toHaveURL("/ingresar");
   });
 

@@ -1,0 +1,49 @@
+---
+import { TRIAL_DAYS } from "@tekzaya/shared";
+import Legal from "../layouts/Legal.astro";
+import { CONTACT_EMAIL } from "../lib/site";
+---
+
+<Legal title="Términos de servicio" description="Condiciones de uso de Tekzaya, un proyecto académico de tickets y mantenimiento." updated="23 de noviembre de 2026">
+  <h2>1. Qué es Tekzaya</h2>
+  <p>
+    Tekzaya es una plataforma web de tickets de soporte interno y mantenimiento de equipos. Se desarrolla como proyecto
+    académico y se ofrece con fines de demostración y aprendizaje.
+  </p>
+
+  <h2>2. Cuentas y espacios</h2>
+  <ul>
+    <li>Cada empresa tiene su propio espacio, con su dirección y sus datos aislados de los demás.</li>
+    <li>Quien registra el espacio es su administrador y responde por las personas que invita.</li>
+    <li>Cada persona es responsable de cuidar su contraseña y de lo que hace con su cuenta.</li>
+  </ul>
+
+  <h2>3. Prueba, planes y pagos simulados</h2>
+  <ul>
+    <li>Cada espacio nuevo empieza con {TRIAL_DAYS} días de prueba del plan Profesional, sin tarjeta.</li>
+    <li>Los planes tienen un precio fijo por empresa y un límite de técnicos. Los solicitantes no se cobran.</li>
+    <li>
+      <strong>Los pagos son una simulación.</strong> Solo se aceptan tarjetas de prueba, no se mueve dinero y las facturas
+      son documentos de demostración sin validez fiscal.
+    </li>
+    <li>Si un pago simulado falla, el espacio pasa por un período de gracia, luego queda en solo lectura y después se suspende hasta que se pague.</li>
+  </ul>
+
+  <h2>4. Uso aceptable</h2>
+  <p>No se permite usar Tekzaya para actividades ilegales, para intentar acceder a espacios ajenos ni para degradar el servicio de los demás.</p>
+
+  <h2>5. Disponibilidad</h2>
+  <p>
+    Al ser un proyecto académico, el servicio se ofrece tal cual, sin garantía de disponibilidad, y puede cambiar o
+    interrumpirse sin previo aviso.
+  </p>
+
+  <h2>6. Baja</h2>
+  <p>
+    El administrador puede cancelar la suscripción en cualquier momento; sigue activa hasta el final del período. Los
+    datos de un espacio cancelado se conservan 90 días y luego se eliminan, con aviso previo a los 60 y a los 85 días.
+  </p>
+
+  <h2>7. Contacto</h2>
+  <p>Escríbenos a <a class="font-semibold text-accent-ink hover:underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</p>
+</Legal>

@@ -39,19 +39,6 @@ export function RequireGuest() {
   return <Outlet />;
 }
 
-/**
- * La página pública no espera a la comprobación de sesión: es lo primero que ve
- * quien llega desde fuera y no tiene nada privado. Si resulta que hay sesión,
- * se va al tablero en cuanto se sabe.
- */
-export function RedirectIfSignedIn() {
-  const { me } = useAuth();
-
-  if (me) return <Navigate to="/tablero" replace />;
-
-  return <Outlet />;
-}
-
 function SuspendedScreen({ companyName }: { companyName: string }) {
   const { logout } = useAuth();
 

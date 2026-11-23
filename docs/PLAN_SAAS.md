@@ -648,6 +648,29 @@ Columnas: empresa, subdominio, plan, estado, técnicos usados / límite del plan
 - **Páginas legales:** términos de servicio y política de privacidad, aclarando que es un proyecto académico y que no se procesan pagos reales.
 - **Accesibilidad:** contraste AA y navegación con teclado. Ya se prueba con axe en la app; añadir la landing a Playwright.
 
+### 9.5 Qué se hizo en F6
+
+| Pieza | Dónde |
+|---|---|
+| `apps/landing` en Astro 7: HTML estático en el puerto 4321, con los tokens y las fuentes de `DESIGN.md` | `apps/landing` |
+| Portada, el problema, el producto (Tickets, Mantenimiento y cómo se unen), cómo funciona, funciones, precios, preguntas, llamada final y pie | `src/pages/index.astro`, `Pricing.astro`, `Faq.astro` |
+| Precios leídos de la API al compilar (lo que edita la consola), con el catálogo de `@tekzaya/shared` si no responde | `GET /api/v1/public/plans`, `src/lib/plans.ts` |
+| Selector mensual / anual y "¿cuántos técnicos tiene tu equipo?", que señala el plan que alcanza | `Pricing.astro` |
+| Capturas reales de la app en tema oscuro, en AVIF y WebP con ancho y alto | `Shot.astro` (`astro:assets`) |
+| SEO: título y descripción, canonical, Open Graph con imagen absoluta, `sitemap.xml`, `robots.txt` y `SoftwareApplication` con los precios | `Layout.astro`, `sitemap.xml.ts`, `robots.txt.ts` |
+| Analítica sin cookies (Plausible) solo si hay `PUBLIC_PLAUSIBLE_DOMAIN`: "Prueba gratis" (con el lugar del clic) y "Vista de precios" | `Layout.astro` |
+| Términos de servicio y política de privacidad | `terminos.astro`, `privacidad.astro` |
+| Playwright con axe (AA), también a 360 px | `e2e/19-landing.spec.ts` |
+
+**Decisiones que cambian el plan:**
+
+- **Sin franja de confianza** (sección 2): todavía no hay clientes, y el plan pide no inventar logos ni cifras. Quedan 9 secciones.
+- **La calculadora de precio pasó a recomendar el plan.** Con precio fijo por empresa ya no hay un total que calcular: "¿cuántos técnicos tiene tu equipo?" señala el plan cuyo límite alcanza.
+- **"Ver demo" lleva a "Cómo funciona"**, en la misma página. La demo con datos es la propia prueba gratis, que ofrece cargar datos de ejemplo.
+- **La página pública vieja de `apps/web` se retiró** (decía que los módulos se contratan por separado y pedía "Solicitar demo"). La raíz de la app de cada empresa lleva al inicio de sesión, y sus capturas pasaron a la landing. La ruta `POST /api/v1/demo-requests` sigue en la API, pero ya ninguna pantalla la usa.
+- **El evento "registro completado"** no está: ocurre en la app (`/verificar`), no en la landing. Se suma cuando la app tenga la misma analítica.
+- **Lighthouse no se midió** en este entorno. La página es HTML estático sin JavaScript de marco, con imágenes optimizadas y fuentes empaquetadas; falta pasarla por Lighthouse antes de publicarla.
+
 ---
 
 ## 10. Seguridad y operación
@@ -695,4 +718,4 @@ Columnas: empresa, subdominio, plan, estado, técnicos usados / límite del plan
 
 **F5 (hecha):** `apps/console`, `PlatformUser` con dos pasos, rutas `/platform/v1`, `platformSnapshot.job.ts`, las 8 pantallas, suplantación auditada y `platform_audit_log`.
 
-**F6:** `apps/landing` en Astro, 10 secciones, precios desde la fuente compartida, páginas legales, SEO, analítica y pruebas de Playwright con axe.
+**F6 (hecha):** `apps/landing` en Astro, 10 secciones, precios desde la fuente compartida, páginas legales, SEO, analítica y pruebas de Playwright con axe.

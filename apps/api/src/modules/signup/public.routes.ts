@@ -1,5 +1,7 @@
 import {
+  PLAN_CODES,
   signupInput,
+  type PlanDefinition,
   verifySignupInput,
   workspaceLookupInput,
   type SignupInput,
@@ -10,6 +12,7 @@ import rateLimit from "express-rate-limit";
 import { env, tenantWebUrl } from "../../config/env";
 import { compose, sendMail, sentMail } from "../../mail/mailer";
 import { validateBody } from "../../middleware/validate";
+import { Plan } from "../../models/billing.models";
 import { Tenant } from "../../models/tenant.model";
 import { User } from "../../models/user.model";
 import { runAsPlatform, runAsTenant } from "../../tenancy/context";
@@ -34,6 +37,20 @@ const limiter = (limit: number) =>
       res.status(429).json({ error: { code: "too_many_requests", message: "Demasiados intentos. Espera unos minutos." } });
     },
   });
+
+/**
+ * El catálogo público para la tabla de precios de la landing (plan SaaS §9.1):
+ * la misma fuente que cobra la API, así nunca hay dos precios distintos. La
+ * landing lo lee al compilar.
+ */
+router.get("/public/plans", limiter(300), async (_req, res) => {
+  const plans = await Plan.find({ isPublic: true, isActive: true })
+    .select("-_id -__v -createdAt -updatedAt")
+    .lean<PlanDefinition[]>();
+  plans.sort((a, b) => PLAN_CODES.indexOf(a.code) - PLAN_CODES.indexOf(b.code));
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.json(plans);
+});
 
 router.get("/public/slug-check", limiter(120), async (req, res) => {
   const slug = String(req.query["slug"] ?? "").trim().toLowerCase();

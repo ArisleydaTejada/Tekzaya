@@ -1,0 +1,69 @@
+---
+import { Image } from "astro:assets";
+import lockup from "../assets/logo/LogoTekzayaTextDark.png";
+import { LOGIN_URL, SIGNUP_URL } from "../lib/site";
+
+const NAV = [
+  { href: "/#producto", label: "Producto" },
+  { href: "/#como-funciona", label: "Cómo funciona" },
+  { href: "/#precios", label: "Precios" },
+  { href: "/#preguntas", label: "Preguntas" },
+];
+---
+
+<header class="sticky top-0 z-40 border-b border-[var(--content-border)] bg-[var(--content-bg)]/90 backdrop-blur">
+  <div class="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+    <a href="/" class="flex shrink-0 items-center" aria-label="Tekzaya, inicio">
+      <Image src={lockup} alt="" class="h-7 w-auto" loading="eager" />
+    </a>
+    <nav aria-label="Principal" class="hidden md:block">
+      <ul class="flex items-center gap-1">
+        {
+          NAV.map((item) => (
+            <li>
+              <a href={item.href} class="rounded-md px-3 py-2 text-sm font-medium text-[var(--content-ink-dim)] transition-colors hover:text-[var(--content-ink)]">
+                {item.label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+    <div class="flex items-center gap-2">
+      <a href={LOGIN_URL} class="hidden min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-[var(--content-ink)] hover:text-accent-ink sm:inline-flex">
+        Iniciar sesión
+      </a>
+      <a
+        href={SIGNUP_URL}
+        data-track="Prueba gratis"
+        data-track-place="cabecera"
+        class="inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-dim"
+      >
+        Prueba gratis
+      </a>
+      <details class="relative md:hidden">
+        <summary class="flex min-h-11 cursor-pointer list-none items-center rounded-lg px-3 text-sm font-semibold text-[var(--content-ink)] [&::-webkit-details-marker]:hidden">
+          Menú
+        </summary>
+        <nav aria-label="Menú" class="absolute right-0 top-12 w-56 rounded-2xl border border-[var(--content-border)] bg-[var(--content-surface)] p-2 shadow-placard">
+          <ul>
+            {
+              NAV.map((item) => (
+                <li>
+                  <a href={item.href} class="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)]">
+                    {item.label}
+                  </a>
+                </li>
+              ))
+            }
+            <li>
+              <a href={LOGIN_URL} class="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)]">
+                Iniciar sesión
+              </a>
+            </li>
+          </ul>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>

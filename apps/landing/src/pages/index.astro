@@ -1,0 +1,296 @@
+---
+import { Image } from "astro:assets";
+import { TRIAL_DAYS } from "@tekzaya/shared";
+import logoWhite from "../assets/logo/LogoIconWhite.png";
+import activo from "../assets/screens/activo-dark.jpg";
+import kanban from "../assets/screens/kanban-dark.jpg";
+import tablero from "../assets/screens/tablero-dark.jpg";
+import ticketOt from "../assets/screens/ticket-ot-dark.jpg";
+import tickets from "../assets/screens/tickets-dark.jpg";
+import Faq from "../components/Faq.astro";
+import Pricing from "../components/Pricing.astro";
+import Shot from "../components/Shot.astro";
+import Layout from "../layouts/Layout.astro";
+import { loadPlans, priceOf } from "../lib/plans";
+import { SIGNUP_URL } from "../lib/site";
+
+/*
+ * Landing de Tekzaya (plan SaaS F6, §9.2). Dirección: la misma marca que la app
+ * (morado #58479d, Poppins y Nunito) y su metáfora de tablero de instrumentos:
+ * cada captura va montada en la plancha oscura del login, que también abre y
+ * cierra la página. Una sola acción principal por pantalla: "Prueba gratis".
+ *
+ * La franja de confianza (§9.2, sección 2) no está: todavía no hay clientes y
+ * no se inventan logos ni cifras.
+ */
+
+const { plans } = await loadPlans();
+
+const PROBLEMS = [
+  {
+    title: "Las solicitudes se pierden",
+    body: "Llegan por WhatsApp, por correo y en el pasillo. Nadie sabe cuántas hay, y la que se olvida aparece cuando ya es urgente.",
+  },
+  {
+    title: "Los equipos fallan sin aviso",
+    body: "El aire, la impresora o el servidor se rompen otra vez, y nadie recuerda qué se les hizo la última vez ni cuánto costó.",
+  },
+  {
+    title: "Nadie sabe quién atiende qué",
+    body: "El que pidió ayuda pregunta y el área no tiene respuesta: no hay responsable, ni plazo, ni forma de medir.",
+  },
+];
+
+const TICKET_POINTS = [
+  "Cada pedido llega al área que corresponde, con su categoría y prioridad.",
+  "El plazo corre en horario laboral y avisa antes de vencer.",
+  "Lista, Kanban y responsables: se ve quién atiende qué.",
+  "Los duplicados se fusionan sin perder la conversación.",
+];
+
+const MAINTENANCE_POINTS = [
+  "La ficha de cada equipo: fallas, órdenes de trabajo y costos.",
+  "Preventivos que generan sus órdenes solos, a tiempo.",
+  "Repuestos con stock mínimo y aviso cuando bajan.",
+  "Disponibilidad y fallas repetidas, equipo por equipo.",
+];
+
+const STEPS = [
+  {
+    ref: "TK-",
+    title: "El empleado reporta",
+    body: "Escribe qué pasa y elige el área, o deja que la IA la sugiera. Si es de un equipo, lo vincula.",
+  },
+  {
+    ref: "SLA",
+    title: "El área atiende con plazo",
+    body: "Se asigna a alguien, conversan en el ticket y, si hace falta, se abre una orden de trabajo para el equipo.",
+  },
+  {
+    ref: "KPI",
+    title: "El panel mide",
+    body: "Plazos cumplidos, carga por persona, equipos que más fallan y lo que cuesta mantenerlos.",
+  },
+];
+
+const FEATURES = [
+  { title: "SLA en horario laboral", body: "Los plazos cuentan solo las horas hábiles de tu empresa, con sus festivos y pausas." },
+  { title: "IA que prioriza y sugiere", body: "Propone área y categoría, resume conversaciones largas y estima el costo de una orden." },
+  { title: "Kanban", body: "Arrastra los tickets entre estados; la API valida cada paso del ciclo de vida." },
+  { title: "Preventivos automáticos", body: "Cada plan de mantenimiento genera su orden de trabajo a tiempo, sin que nadie tenga que acordarse." },
+  { title: "Reportes con 11 tipos de gráfica", body: "Plantillas listas y reportes propios, exportables a Excel." },
+  { title: "Solicitantes ilimitados", body: "Toda la empresa puede pedir ayuda: solo cuentan quienes atienden." },
+];
+
+const CHAIN = [
+  { ref: "TK-000096", label: "Ticket: el aire de la sala gotea" },
+  { ref: "ACT-0051", label: "Equipo: aire acondicionado" },
+  { ref: "OT-0166", label: "Orden de trabajo en curso" },
+];
+
+// Datos estructurados para buscadores (§9.4): el producto y sus precios.
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Tekzaya",
+  applicationCategory: "BusinessApplication",
+  operatingSystem: "Web",
+  inLanguage: "es",
+  description: "Tickets y mantenimiento de equipos en una sola plataforma, con plazos en horario laboral e IA.",
+  offers: plans.map((plan) => ({
+    "@type": "Offer",
+    name: plan.name,
+    price: (priceOf(plan, "month") / 100).toFixed(2),
+    priceCurrency: "USD",
+    category: "subscription",
+  })),
+};
+
+const primary =
+  "inline-flex min-h-12 items-center justify-center rounded-lg bg-accent px-6 text-[0.9375rem] font-semibold text-white shadow-[0_8px_24px_-8px_rgba(88,71,157,0.8)] transition-colors hover:bg-accent-dim";
+const secondaryOnDark =
+  "inline-flex min-h-12 items-center justify-center rounded-lg border border-white/25 px-6 text-[0.9375rem] font-semibold text-panel-ink transition-colors hover:border-white/60";
+---
+
+<Layout
+  title="Tekzaya · Tickets y mantenimiento en una sola plataforma"
+  description={`Cada solicitud atendida a tiempo y cada equipo funcionando. Tickets con plazos en horario laboral, mantenimiento de activos e IA. Prueba ${TRIAL_DAYS} días gratis, sin tarjeta.`}
+  jsonLd={jsonLd}
+>
+  <!-- 1 · Portada: la plancha oscura del login, con la captura del tablero. -->
+  <section aria-labelledby="portada-titulo" class="px-2 pt-2 sm:px-4 sm:pt-4">
+    <div class="relative isolate overflow-hidden rounded-3xl bg-[linear-gradient(155deg,#2c2640_0%,#221f2c_45%,#1a1722_100%)] ring-1 ring-white/12">
+      <div aria-hidden="true" class="pointer-events-none absolute -right-40 -top-56 -z-10 h-[44rem] w-[44rem] rounded-full bg-[radial-gradient(closest-side,rgba(181,163,207,0.22),rgba(88,71,157,0.1)_55%,transparent)]"></div>
+      <div class="mx-auto grid max-w-7xl gap-12 px-5 pb-10 pt-16 sm:px-8 lg:grid-cols-12 lg:items-center lg:pb-20 lg:pt-24">
+        <div class="lg:col-span-5">
+          <p class="font-display text-xs font-semibold uppercase tracking-[0.18em] text-accent-soft">Tickets + Mantenimiento</p>
+          <h1 id="portada-titulo" class="mt-4 font-display text-4xl font-semibold leading-[1.08] tracking-tight text-panel-ink md:text-6xl">
+            Cada solicitud atendida a tiempo. Cada equipo funcionando.
+          </h1>
+          <p class="mt-6 max-w-lg text-lg leading-relaxed text-panel-ink-dim">
+            Las personas piden ayuda, las áreas responden con plazos claros y cada equipo guarda su historia. En una sola plataforma, para toda tu empresa.
+          </p>
+          <div class="mt-9 flex flex-wrap gap-3">
+            <a href={SIGNUP_URL} class={primary} data-track="Prueba gratis" data-track-place="portada">Prueba {TRIAL_DAYS} días gratis</a>
+            <a href="#como-funciona" class={secondaryOnDark}>Ver cómo funciona</a>
+          </div>
+          <p class="mt-4 text-sm text-panel-ink-dim">Sin tarjeta. Todo el plan Profesional durante la prueba.</p>
+        </div>
+        <div class="lg:col-span-7">
+          <Shot
+            src={tablero}
+            eager
+            sizes="(min-width: 1024px) 720px, 100vw"
+            alt="Tablero de Tekzaya: tickets abiertos, plazos en riesgo, carga por persona y estado de los equipos."
+            class="!bg-white/5 ring-white/15"
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 · El problema -->
+  <section aria-labelledby="problema-titulo">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8 lg:py-28">
+      <h2 id="problema-titulo" class="max-w-3xl font-display text-3xl font-semibold tracking-tight md:text-5xl" data-reveal>
+        ¿Te suena?
+      </h2>
+      <ul class="mt-12 grid gap-6 md:grid-cols-3">
+        {
+          PROBLEMS.map((problem, index) => (
+            <li class="rounded-2xl border border-[var(--content-border)] bg-[var(--content-surface)] p-6" data-reveal>
+              <span class="font-display text-sm font-semibold text-accent-ink" aria-hidden="true">0{index + 1}</span>
+              <h3 class="mt-3 font-display text-xl font-semibold">{problem.title}</h3>
+              <p class="mt-2 leading-relaxed text-[var(--content-ink-dim)]">{problem.body}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+
+  <!-- 4 · Todo en una plataforma -->
+  <section id="producto" aria-labelledby="producto-titulo" class="border-t border-[var(--content-border)]">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8 lg:py-28">
+      <div class="max-w-3xl" data-reveal>
+        <h2 id="producto-titulo" class="font-display text-3xl font-semibold tracking-tight md:text-5xl">Un solo producto: tickets y mantenimiento, conectados.</h2>
+        <p class="mt-5 text-lg leading-relaxed text-[var(--content-ink-dim)]">
+          No son dos herramientas que se hablan: es la misma. Todos los planes incluyen las dos partes.
+        </p>
+      </div>
+
+      <div class="mt-16 grid items-center gap-10 lg:grid-cols-12">
+        <div class="lg:col-span-5" data-reveal>
+          <h3 class="font-display text-2xl font-semibold md:text-3xl">Tickets: cada pedido con su plazo y su responsable.</h3>
+          <ul class="mt-6 flex flex-col gap-3">
+            {TICKET_POINTS.map((point) => <li class="border-l-2 border-accent/40 pl-4 leading-relaxed">{point}</li>)}
+          </ul>
+        </div>
+        <div class="grid gap-4 lg:col-span-7" data-reveal>
+          <Shot src={tickets} alt="Lista de tickets con su estado, prioridad, responsable y el plazo que les queda." />
+          <Shot src={kanban} alt="Tickets en columnas por estado, en el tablero Kanban." class="hidden sm:block" />
+        </div>
+      </div>
+
+      <div class="mt-24 grid items-center gap-10 lg:grid-cols-12">
+        <div class="lg:order-2 lg:col-span-5" data-reveal>
+          <h3 class="font-display text-2xl font-semibold md:text-3xl">Mantenimiento: la historia completa de cada equipo.</h3>
+          <ul class="mt-6 flex flex-col gap-3">
+            {MAINTENANCE_POINTS.map((point) => <li class="border-l-2 border-accent/40 pl-4 leading-relaxed">{point}</li>)}
+          </ul>
+        </div>
+        <div class="lg:order-1 lg:col-span-7" data-reveal>
+          <Shot src={activo} alt="Ficha de un equipo con sus fallas, órdenes de trabajo, costos y disponibilidad." />
+        </div>
+      </div>
+
+      <div class="mt-24 grid items-center gap-10 rounded-3xl border border-[var(--content-border)] bg-[var(--content-surface)] p-6 sm:p-10 lg:grid-cols-12" data-reveal>
+        <div class="lg:col-span-5">
+          <h3 class="font-display text-2xl font-semibold md:text-3xl">Cómo se unen</h3>
+          <p class="mt-3 leading-relaxed text-[var(--content-ink-dim)]">
+            Un ticket se vincula al equipo afectado y, con un clic, abre su orden de trabajo. El ticket muestra cómo va la orden; el equipo guarda las dos cosas.
+          </p>
+          <ol aria-label="Del ticket a la orden de trabajo" class="mt-6 flex flex-col">
+            {
+              CHAIN.map((link, index) => (
+                <li class="flex flex-col">
+                  {index > 0 && <span aria-hidden="true" class="ml-6 h-4 w-px bg-accent/50" />}
+                  <span class="rounded-xl border border-[var(--content-border)] bg-[var(--content-bg)] px-4 py-3">
+                    <span class="block text-xs font-semibold tracking-wide text-accent-ink">{link.ref}</span>
+                    <span class="mt-0.5 block text-sm font-medium">{link.label}</span>
+                  </span>
+                </li>
+              ))
+            }
+          </ol>
+        </div>
+        <div class="lg:col-span-7">
+          <Shot src={ticketOt} alt="El ticket TK-000096 con el equipo ACT-0051 y la orden de trabajo OT-0166 en curso." />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 · Cómo funciona -->
+  <section id="como-funciona" aria-labelledby="como-titulo" class="border-t border-[var(--content-border)] bg-[var(--content-surface)]">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8 lg:py-28">
+      <h2 id="como-titulo" class="max-w-3xl font-display text-3xl font-semibold tracking-tight md:text-5xl" data-reveal>Así funciona, en tres pasos.</h2>
+      <ol class="mt-12 grid gap-6 md:grid-cols-3">
+        {
+          STEPS.map((step, index) => (
+            <li class="relative rounded-2xl border border-[var(--content-border)] bg-[var(--content-bg)] p-6" data-reveal>
+              <span class="inline-flex rounded-lg border border-accent/30 px-2 py-0.5 font-display text-sm font-semibold tracking-wide text-accent-ink" aria-hidden="true">
+                {step.ref}
+              </span>
+              <h3 class="mt-4 font-display text-xl font-semibold">
+                <span class="sr-only">Paso {index + 1}: </span>
+                {step.title}
+              </h3>
+              <p class="mt-2 leading-relaxed text-[var(--content-ink-dim)]">{step.body}</p>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </section>
+
+  <!-- 6 · Funciones destacadas -->
+  <section id="funciones" aria-labelledby="funciones-titulo" class="border-t border-[var(--content-border)]">
+    <div class="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8 lg:py-28">
+      <h2 id="funciones-titulo" class="max-w-3xl font-display text-3xl font-semibold tracking-tight md:text-5xl" data-reveal>Lo que hace la diferencia.</h2>
+      <ul class="mt-12 grid gap-x-10 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+        {
+          FEATURES.map((feature) => (
+            <li data-reveal>
+              <h3 class="font-display text-lg font-semibold">{feature.title}</h3>
+              <p class="mt-2 leading-relaxed text-[var(--content-ink-dim)]">{feature.body}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+
+  <!-- 7 · Precios -->
+  <Pricing plans={plans} />
+
+  <!-- 8 · Preguntas frecuentes -->
+  <Faq />
+
+  <!-- 9 · Llamada final: la misma plancha de la portada cierra la página. -->
+  <section aria-labelledby="cierre-titulo" class="px-2 pb-2 sm:px-4 sm:pb-4">
+    <div class="relative isolate overflow-hidden rounded-3xl bg-[linear-gradient(155deg,#2c2640_0%,#221f2c_45%,#1a1722_100%)] ring-1 ring-white/12">
+      <div aria-hidden="true" class="pointer-events-none absolute -bottom-56 -left-40 -z-10 h-[40rem] w-[40rem] rounded-full bg-[radial-gradient(closest-side,rgba(181,163,207,0.24),rgba(88,71,157,0.1)_55%,transparent)]"></div>
+      <Image src={logoWhite} alt="" aria-hidden="true" width={416} class="pointer-events-none absolute -right-16 top-1/2 -z-10 hidden h-auto w-[26rem] -translate-y-1/2 opacity-[0.07] md:block" />
+      <div class="mx-auto max-w-7xl px-5 py-16 sm:px-8 lg:py-24">
+        <h2 id="cierre-titulo" class="max-w-2xl font-display text-3xl font-semibold leading-tight tracking-tight text-panel-ink md:text-5xl">
+          Empieza hoy. En 14 días sabrás si es para tu equipo.
+        </h2>
+        <p class="mt-5 max-w-xl text-lg leading-relaxed text-panel-ink-dim">
+          Crea tu espacio, invita a tu equipo y carga datos de ejemplo para recorrerlo. Sin tarjeta.
+        </p>
+        <a href={SIGNUP_URL} class={`${primary} mt-9`} data-track="Prueba gratis" data-track-place="cierre">Prueba {TRIAL_DAYS} días gratis</a>
+      </div>
+    </div>
+  </section>
+</Layout>
