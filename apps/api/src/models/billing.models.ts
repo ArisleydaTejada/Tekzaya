@@ -76,6 +76,12 @@ const subscriptionSchema = new Schema(
       last4: { type: String },
       testCard: { type: String },
     },
+    /**
+     * Precio del período (centavos) al contratar. Las renovaciones cobran esto y no
+     * el catálogo: cambiar un precio en la consola no toca a los clientes actuales
+     * (§8.2, pantalla 5) salvo que se les aplique a mano.
+     */
+    unitAmount: { type: Number },
     /** Saldo a favor (centavos) que deja un cambio a menos; se descuenta en la renovación. */
     creditCents: { type: Number, default: 0 },
     /** Control de demostración (§7.7): la próxima renovación falla aunque la tarjeta sea buena. */

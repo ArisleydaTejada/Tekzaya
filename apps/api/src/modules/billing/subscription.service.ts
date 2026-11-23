@@ -18,10 +18,26 @@ import { invalidateTenantCache } from "../../tenancy/resolveTenant";
  * llamará al aprobarse un pago y F5 desde la consola.
  */
 
-/** Ingreso mensual de una suscripción, en centavos (anual ÷ 12). */
+/** Un precio del período llevado a un mes, en centavos (anual ÷ 12). */
+export function toMonthly(amount: number, interval: BillingInterval): number {
+  return interval === "year" ? Math.round(amount / 12) : amount;
+}
+
+/** Ingreso mensual de un plan del catálogo. */
 export function monthlyRevenue(plan: Pick<PlanDefinition, "prices">, interval: BillingInterval): number {
-  const total = priceFor(plan, interval);
-  return interval === "year" ? Math.round(total / 12) : total;
+  return toMonthly(priceFor(plan, interval), interval);
+}
+
+/**
+ * Lo que paga de verdad una suscripción por período: el precio con que se
+ * contrató o, en las anteriores a F5, el del catálogo.
+ */
+export function unitAmountOf(
+  sub: { unitAmount?: number | null; interval?: string | null },
+  plan: Pick<PlanDefinition, "prices"> | null,
+): number {
+  if (typeof sub.unitAmount === "number") return sub.unitAmount;
+  return plan ? priceFor(plan, (sub.interval ?? "month") as BillingInterval) : 0;
 }
 
 /** La 4242 (§7.3): aprueba el pago y todas las renovaciones. */
@@ -56,6 +72,7 @@ export async function assignPlan(
         $set: {
           planId: plan._id,
           interval,
+          unitAmount: priceFor(plan, interval),
           status,
           currentPeriodStart: now,
           currentPeriodEnd: trialEndsAt ?? periodEnd,
@@ -72,9 +89,13 @@ export async function assignPlan(
     );
     // Una prueba no factura: su MRR es 0 hasta que pague.
     const mrrAfter = trialing ? 0 : monthlyRevenue(plan, interval);
+    const previousPlan = previous?.status === "active" ? await Plan.findById(previous.planId).lean<PlanDefinition>() : null;
+    const mrrBefore = previous && previousPlan
+      ? toMonthly(unitAmountOf(previous, previousPlan), (previous.interval ?? "month") as BillingInterval)
+      : 0;
     await SubscriptionEvent.create({
-      type: previous ? "upgraded" : trialing ? "trial_started" : "created",
-      mrrBefore: 0,
+      type: !previous ? (trialing ? "trial_started" : "created") : mrrAfter >= mrrBefore ? "upgraded" : "downgraded",
+      mrrBefore,
       mrrAfter,
       at: now,
       meta: { planCode: code, interval },

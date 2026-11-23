@@ -12,6 +12,15 @@ import { createApp } from "../app";
 import { env } from "../config/env";
 import { Area } from "../models/area.model";
 import { Invoice, Subscription, SubscriptionEvent } from "../models/billing.models";
+import {
+  AuditEntry,
+  ImpersonationToken,
+  JobRun,
+  PlatformAudit,
+  PlatformUser,
+  TenantNote,
+  TenantUsageDaily,
+} from "../models/platform.models";
 import { Counter, counterId } from "../models/counter.model";
 import { clearMaintenanceData } from "../models/maintenance.models";
 import { Message } from "../models/message.model";
@@ -79,6 +88,13 @@ export async function resetDatabase(): Promise<Fixture> {
       Subscription.deleteMany({}),
       SubscriptionEvent.deleteMany({}),
       Invoice.deleteMany({}),
+      PlatformUser.deleteMany({}),
+      PlatformAudit.deleteMany({}),
+      TenantUsageDaily.deleteMany({}),
+      TenantNote.deleteMany({}),
+      ImpersonationToken.deleteMany({}),
+      AuditEntry.deleteMany({}),
+      JobRun.deleteMany({}),
       clearMaintenanceData(),
     ]),
   );

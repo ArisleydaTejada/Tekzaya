@@ -41,7 +41,7 @@ import { currentEntitlements } from "./entitlements";
 import { addInterval, billingNow, billingStateOf } from "./clock";
 import { billingGateway, type ChargeKind, type GatewayCard } from "./gateway";
 import { notifyBillingAdmins } from "./billingMail";
-import { currentSubscription, monthlyRevenue } from "./subscription.service";
+import { currentSubscription, monthlyRevenue, toMonthly, unitAmountOf } from "./subscription.service";
 import { usageSummary } from "./usage";
 
 export { addInterval, billingNow, billingStateOf };
@@ -167,10 +167,11 @@ async function compute(input: QuoteInput, tenant: TenantDoc, sub: SubDoc | null,
       throw new AppError(409, "same_plan", "Ya tienes ese plan");
     }
     kind = "change";
-    mrrBefore = monthlyRevenue(current, interval);
+    const currentAmount = unitAmountOf(sub, current);
+    mrrBefore = toMonthly(currentAmount, interval);
     const span = sub.currentPeriodEnd.getTime() - sub.currentPeriodStart.getTime();
     const ratio = span > 0 ? Math.min(1, Math.max(0, (sub.currentPeriodEnd.getTime() - now.getTime()) / span)) : 0;
-    const unused = Math.round(priceFor(current, interval) * ratio);
+    const unused = Math.round(currentAmount * ratio);
 
     if (interval === input.interval) {
       // Mismo período: se paga la diferencia de los días que faltan.
@@ -335,6 +336,7 @@ export async function checkout(input: CheckoutInput): Promise<InvoiceView> {
       $set: {
         planId: computed.plan._id,
         interval: input.interval,
+        unitAmount: priceFor(computed.plan, input.interval),
         status: "active",
         currentPeriodStart: computed.periodStart,
         currentPeriodEnd: computed.periodEnd,
@@ -415,7 +417,7 @@ async function settleInvoice(
     await SubscriptionEvent.create({
       type: "reactivated",
       mrrBefore: 0,
-      mrrAfter: plan ? monthlyRevenue(plan, (sub.interval ?? "month") as BillingInterval) : 0,
+      mrrAfter: toMonthly(unitAmountOf(sub, plan), (sub.interval ?? "month") as BillingInterval),
       at: paid.at,
       meta: { invoice: formatInvoiceNumber(invoice.number), ...(paid.manual ? { manual: true } : {}) },
     });
@@ -490,7 +492,7 @@ export async function runBillingCycle(): Promise<string> {
   const fmt = dayFormat(tenant.timezone);
   const plan = await Plan.findById(sub.planId).lean<PlanDoc>();
   const interval = (sub.interval ?? "month") as BillingInterval;
-  const mrr = plan ? monthlyRevenue(plan, interval) : 0;
+  const mrr = toMonthly(unitAmountOf(sub, plan), interval);
 
   // Fin de la prueba sin pagar: entra al mismo período de gracia que un impago.
   if (sub.status === "trialing" && sub.trialEndsAt) {
@@ -549,7 +551,7 @@ export async function runBillingCycle(): Promise<string> {
     }
 
     const periodEnd = addInterval(periodStart, interval);
-    const amount = plan ? priceFor(plan, interval) : 0;
+    const amount = unitAmountOf(sub, plan);
     const creditApplied = Math.min(sub.creditCents ?? 0, amount);
     const lines: InvoiceLine[] = [
       {
@@ -694,4 +696,19 @@ export async function runBillingCycle(): Promise<string> {
     invalidateTenantCache();
   }
   return done.length ? done.join(", ") : "sin cambios";
+}
+
+/**
+ * Reembolso desde la consola (§8.2, pantalla 6). Devuelve el cobro en la
+ * pasarela y deja la factura como reembolsada; no cambia el plan ni el período.
+ */
+export async function refundInvoice(numberText: string): Promise<InvoiceView> {
+  const invoice = await findInvoice(numberText);
+  if (invoice.status !== "paid" || invoice.total <= 0) {
+    throw new AppError(409, "not_refundable", "Solo se reembolsa una factura pagada con importe");
+  }
+  if (invoice.chargeId) await billingGateway().refund({ chargeId: invoice.chargeId, amount: invoice.total });
+  invoice.set({ status: "refunded" });
+  await invoice.save();
+  return toInvoiceView(invoice.toObject() as InvoiceDoc);
 }

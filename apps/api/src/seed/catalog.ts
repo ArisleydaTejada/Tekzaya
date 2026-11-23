@@ -365,3 +365,14 @@ export const INCIDENT_TICKETS = [
   "No tengo internet en mi computadora",
   "La red se desconecta cada dos minutos",
 ];
+
+/**
+ * Operador de la consola de plataforma para la demostración (plan SaaS F5). La
+ * clave TOTP es fija para poder agregarla una vez a la aplicación de códigos; la
+ * contraseña es la de todas las cuentas de la semilla.
+ */
+export const DEMO_OPERATOR = {
+  email: "consola@tekzaya.com",
+  name: "Operadora de la demo",
+  totpSecret: "JBSWY3DPEHPK3PXPTEKZAYADEMOCONSO",
+} as const;

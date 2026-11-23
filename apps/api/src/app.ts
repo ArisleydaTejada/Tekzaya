@@ -32,6 +32,10 @@ import plansRoutes from "./modules/plans/plans.routes";
 import maintenanceRoutes from "./modules/maintenance/maintenance.routes";
 import workOrdersRoutes from "./modules/workOrders/workOrders.routes";
 import { resolveTenant } from "./tenancy/resolveTenant";
+import platformAuthRoutes from "./platform/auth.routes";
+import platformRoutes from "./platform/platform.routes";
+import { requirePlatformAuth } from "./platform/session";
+import platformTenantsRoutes from "./platform/tenants.routes";
 
 export function createApp() {
   const app = express();
@@ -47,6 +51,12 @@ export function createApp() {
   app.use("/api/v1", demoRoutes);
   // Registro y búsqueda de espacios (plan SaaS F3): de la plataforma, sin empresa.
   app.use("/api/v1", publicRoutes);
+
+  // Consola de plataforma (plan SaaS F5, §8): otra cookie, otro secreto, siempre
+  // con dos pasos. Va antes de `resolveTenant`: no es de ninguna empresa.
+  app.use("/platform/v1", platformAuthRoutes);
+  app.use("/platform/v1", requirePlatformAuth, platformRoutes);
+  app.use("/platform/v1", requirePlatformAuth, platformTenantsRoutes);
 
   // De aquí en adelante todo es de una empresa: se averigua cuál y se abre su
   // contexto antes que nada, también antes de iniciar sesión (plan SaaS §3.2).

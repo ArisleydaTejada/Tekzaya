@@ -575,9 +575,37 @@ Columnas: empresa, subdominio, plan, estado, técnicos usados / límite del plan
 
 ### 8.5 Definición de listo
 
-- [ ] Login con dos pasos obligatorios y pruebas de que un token de empresa no sirve en `/platform`.
-- [ ] Indicadores del resumen comprobados contra una semilla con eventos conocidos (por ejemplo, MRR esperado = $1.230).
-- [ ] La suplantación queda auditada en los dos registros.
+- [x] Login con dos pasos obligatorios y pruebas de que un token de empresa no sirve en `/platform` (`platform/platform.test.ts`): la contraseña sola no abre nada, el desafío del segundo paso no sirve como sesión, un código usado no vale dos veces y la cookie de una empresa, copiada a la de la consola, responde 401.
+- [x] Indicadores del resumen comprobados contra una semilla con eventos conocidos: MRR = $1.230, ARR, clientes de pago, ARPA, abandono del mes y la suma de los movimientos de 12 meses.
+- [x] La suplantación queda auditada en los dos registros: `platform_audit_log` al pedirla y `audit_entries` de la empresa al abrirla. Es de solo lectura (403 `impersonation_read_only`), el enlace sirve una vez y no vale en otra empresa. Recorrido E2E en `e2e/18-consola.spec.ts`.
+
+**Qué se hizo en F5:**
+
+| Pieza | Dónde |
+|---|---|
+| `apps/console` (React + Vite + Tailwind + Recharts, con los tokens de `DESIGN.md`) en el puerto 5175 | `apps/console` |
+| `PlatformUser` con roles, TOTP propio (RFC 6238, sin dependencias) y activación en el primer inicio de sesión | `models/platform.models.ts`, `platform/totp.ts`, `platform/auth.routes.ts` |
+| Cookie `tkp_session` (ruta `/platform`), `PLATFORM_JWT_SECRET`, `aud: platform`, 8 horas | `platform/session.ts` |
+| Permisos de la tabla §8.1 y `platform_audit_log` en cada acción | `PLATFORM_PERMISSIONS` en `packages/shared/src/platform.ts`, `audit()` |
+| Las 8 pantallas y Operadores | `apps/console/src/pages` |
+| MRR, ARR, conversión, abandono, ARPA y series de 12 meses desde `subscription_events` | `platform/metrics.service.ts` |
+| `platformSnapshot.job` (02:15) en `tenant_usage_daily`; la semilla siembra 8 semanas | `platform/snapshot.ts` |
+| Salud del cliente: roja con pago pendiente, baja o sin actividad en 14 días; ámbar si cae el uso o llega a un límite | `healthOf` |
+| Suplantación auditada de 30 minutos con franja fija | `POST /platform/v1/tenants/:id/impersonate`, `POST /api/v1/auth/impersonate`, `/suplantar` en la web |
+| Controles de la demostración (§7.7) por cliente y "Generar historial" | `modules/billing/demo.service.ts`, `platform/history.ts` |
+| Precio guardado en cada suscripción (*grandfathering*) y "aplicar precio a los clientes actuales" | `Subscription.unitAmount` |
+| Estado de los trabajos programados para la pantalla Sistema | `JobRun`, `recordJobRun` |
+| Primer dueño por línea de comandos | `npm run platform:operator` |
+
+**Decisiones que cambian el plan:**
+
+- **La consola va siempre en tema claro.** Reutiliza la rampa de gráficas validada de la app y, con las series que usa, la variante oscura no pasa el validador de paleta.
+- **"Usuarios activos" cuenta quién inició sesión** (`lastLoginAt`), no quién usó la app: renovar la sesión no deja rastro. Las instantáneas de días pasados solo pueden contar a quien entró ese día por última vez.
+- **El enlace de suplantación vale 2 minutos y una vez**, y se canjea en el subdominio de la empresa por una sesión sin cookie de renovación: a los 30 minutos se vuelve al login.
+- **Un precio nuevo del catálogo no toca a nadie** hasta que se aplica a mano: cada suscripción guarda su `unitAmount`. Por eso `seedPlans` vuelve a no pisar el catálogo salvo con `--overwrite` (la semilla completa y las pruebas lo usan).
+- **"Dar de baja" una empresa es una baja lógica** (`deletedAt`). El borrado físico y la exportación completa de datos siguen pendientes (§10).
+- **La verificación en dos pasos de los administradores de empresa** (pendiente de F3) no entró: la consola tiene la suya, pero llevarla a la app pide otra pantalla de configuración y no está en la definición de listo.
+- **La semilla crea un operador de demostración** con una clave TOTP conocida, solo para la base de desarrollo. En producción el primer dueño se crea con el script.
 
 ---
 
@@ -665,6 +693,6 @@ Columnas: empresa, subdominio, plan, estado, técnicos usados / límite del plan
 
 **F4 (hecha):** `BillingGateway` + `SimulatedGateway`, tarjetas de prueba, página de pago simulada, `Invoice` con PDF de demostración, prorrateo, `billing.job.ts`, estados con período de gracia y controles de demostración.
 
-**F5:** `apps/console`, `PlatformUser` con dos pasos, rutas `/platform/v1`, `platformSnapshot.job.ts`, las 8 pantallas, suplantación auditada y `platform_audit_log`.
+**F5 (hecha):** `apps/console`, `PlatformUser` con dos pasos, rutas `/platform/v1`, `platformSnapshot.job.ts`, las 8 pantallas, suplantación auditada y `platform_audit_log`.
 
 **F6:** `apps/landing` en Astro, 10 secciones, precios desde la fuente compartida, páginas legales, SEO, analítica y pruebas de Playwright con axe.

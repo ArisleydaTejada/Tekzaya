@@ -1,0 +1,5 @@
+/* La consola usa la identidad de la app (DESIGN.md): los mismos tokens, fuentes y paleta
+   de gráficas validada. Va siempre en tema claro: la paleta oscura de las gráficas no pasa
+   el validador con las series que usa la consola. */
+@import "../../web/src/index.css";
+@source "./";

@@ -20,5 +20,6 @@ export * from "./demoRequest";
 export * from "./tenant";
 export * from "./billing";
 export * from "./payments";
+export * from "./platform";
 export * from "./payments";
 export * from "./access";

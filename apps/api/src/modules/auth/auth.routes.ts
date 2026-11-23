@@ -15,7 +15,9 @@ import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
 import { Area } from "../../models/area.model";
 import { User } from "../../models/user.model";
-import { requireTenantId } from "../../tenancy/context";
+import { AuditEntry, ImpersonationToken } from "../../models/platform.models";
+import { requireTenantId, runAsPlatform } from "../../tenancy/context";
+import { createHash } from "node:crypto";
 import {
   allowedDomainsOf,
   assertPasswordPolicy,
@@ -34,6 +36,9 @@ import {
   ACCESS_COOKIE,
   clearSession,
   isCurrentSession,
+  IMPERSONATION_TTL_SECONDS,
+  impersonationOf,
+  issueImpersonationSession,
   issueSession,
   REFRESH_COOKIE,
   verifyAccessToken,
@@ -227,7 +232,9 @@ router.get("/auth/session", async (req, res) => {
 
   const current = await activeUserOf(cookies[ACCESS_COOKIE], verifyAccessToken);
   if (current) {
-    res.json({ me: await buildMeResponse(String(current._id)) });
+    const me = await buildMeResponse(String(current._id));
+    const impersonation = impersonationOf(cookies[ACCESS_COOKIE]);
+    res.json({ me: impersonation ? { ...me, impersonation } : me });
     return;
   }
 
@@ -368,6 +375,47 @@ router.post("/auth/forgot-password", tokenLimiter, validateBody(forgotPasswordIn
 router.post("/auth/logout", (_req, res) => {
   clearSession(res);
   res.status(204).end();
+});
+
+/**
+ * Suplantación (plan SaaS §8.4): la consola abre aquí un enlace de un solo uso y
+ * se cambia por una sesión de 30 minutos como esa persona. El enlace es de esta
+ * empresa y de nadie más, y queda en la auditoría de la empresa.
+ */
+router.post("/auth/impersonate", async (req, res) => {
+  const token = String((req.body as { token?: unknown }).token ?? "");
+  const invalid = new AppError(400, "invalid_token", "Este enlace de acceso ya no es válido. Pide otro desde la consola.");
+  if (token.length < 20) throw invalid;
+  const tenantId = requireTenantId("Suplantación");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+
+  const grant = await runAsPlatform(() =>
+    ImpersonationToken.findOneAndUpdate(
+      { tokenHash, tenantId, usedAt: null, expiresAt: { $gt: new Date() } },
+      { $set: { usedAt: new Date() } },
+      { returnDocument: "after" },
+    ).lean(),
+  );
+  if (!grant) throw invalid;
+  const user = await User.findById(grant.userId).lean();
+  if (!user || user.status !== "active") throw invalid;
+
+  issueImpersonationSession(res, user, { op: String(grant.operatorId), name: grant.operatorName, ro: grant.readOnly });
+  await AuditEntry.create({
+    actorType: "platform",
+    actorName: grant.operatorName,
+    action: "impersonation.started",
+    detail: `Entró como ${user.name} (${grant.readOnly ? "solo lectura" : "con escritura"}). Motivo: ${grant.reason}`,
+  });
+  const me = await buildMeResponse(String(user._id));
+  res.json({
+    ...me,
+    impersonation: {
+      operatorName: grant.operatorName,
+      readOnly: grant.readOnly,
+      expiresAt: new Date(Date.now() + IMPERSONATION_TTL_SECONDS * 1000).toISOString(),
+    },
+  });
 });
 
 export default router;

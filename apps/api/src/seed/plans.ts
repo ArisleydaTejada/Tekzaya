@@ -7,26 +7,29 @@ import { invalidatePlanCache } from "../modules/billing/entitlements";
 
 /**
  * Siembra el catálogo de planes desde `@tekzaya/shared` (plan SaaS §4.5).
- * Idempotente. Mientras no exista la consola (F5), el archivo manda: cada pasada
- * deja precios, límites y funciones como están en el código, y quita el mínimo
- * de técnicos de cuando se cobraba por técnico. Cuando F5 permita editar el
- * catálogo, esto pasará a crear solo los planes que falten.
+ * Desde F5 la consola edita el catálogo, así que por omisión solo crea los planes
+ * que faltan y pone al día los que aún tienen el formato de antes del precio fijo
+ * (con `minAgents`). Con `overwrite` los devuelve a los valores del archivo: lo
+ * usan la semilla completa y las pruebas.
  */
-export async function seedPlans(): Promise<void> {
+export async function seedPlans({ overwrite = env.NODE_ENV === "test" } = {}): Promise<void> {
   for (const definition of PLAN_CATALOG) {
+    const legacy = await Plan.exists({ code: definition.code, "limits.minAgents": { $exists: true } });
     await Plan.updateOne(
       { code: definition.code },
-      { $set: definition, $unset: { "limits.minAgents": 1 } },
+      overwrite || legacy
+        ? { $set: definition, $unset: { "limits.minAgents": 1 } }
+        : { $setOnInsert: definition },
       { upsert: true },
     );
   }
   invalidatePlanCache();
 }
 
-// `npm run seed:plans`
+// `npm run seed:plans [-- --overwrite]`
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   await mongoose.connect(env.MONGODB_URI);
-  await seedPlans();
+  await seedPlans({ overwrite: process.argv.includes("--overwrite") });
   console.log(`Catálogo de planes al día: ${PLAN_CATALOG.map((plan) => plan.name).join(", ")}`);
   await mongoose.disconnect();
 }

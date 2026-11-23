@@ -55,7 +55,7 @@ Crea 6 áreas, 15 personas y unos 100 tickets repartidos en los últimos 90 día
 npm run dev
 ```
 
-Levanta la API en `http://localhost:4000` y la web en **http://localhost:5173**. Abre esa dirección e inicia sesión.
+Levanta la API en `http://localhost:4000`, la web en **http://localhost:5173** y la consola de plataforma en **http://localhost:5175**. Abre la web e inicia sesión.
 
 Si algo no carga, <http://localhost:5173/api/v1/health> dice si la API está viva y si llega a la base (`"db": "connected"`).
 
@@ -71,6 +71,20 @@ Todas usan la contraseña **`Tekzaya2026!`**
 | Empleado (Ventas) | `diego.castillo@tekzaya.com` | Sus solicitudes; atiende lo de su área; ve los equipos que usa, sin costos |
 
 Hay más cuentas de ejemplo en [`apps/api/src/seed/catalog.ts`](apps/api/src/seed/catalog.ts).
+
+### Consola de plataforma
+
+Es el panel del dueño de Tekzaya, aparte de la app de las empresas: clientes, suscripciones, ingresos (MRR), uso, planes, facturas y auditoría. Entra en **http://localhost:5175**.
+
+- Correo **`consola@tekzaya.com`**, contraseña **`Tekzaya2026!`**.
+- La verificación en dos pasos es obligatoria. Agrega en tu aplicación de códigos (Google Authenticator, Microsoft Authenticator, 1Password…) una cuenta con la clave **`JBSWY3DPEHPK3PXPTEKZAYADEMOCONSO`** y escribe el código de 6 dígitos que muestre.
+- Para que las gráficas tengan historia, pulsa **Generar historial de demostración** en el Resumen (o `npm run platform:history --workspace @tekzaya/api`). Crea 14 empresas de ejemplo con 12 meses de altas, cambios y bajas; repetirlo no duplica nada.
+
+Ese operador solo existe en la base de demostración. En una instalación nueva, el primer dueño se crea desde la terminal y configura su aplicación de códigos al entrar por primera vez:
+
+```bash
+npm run platform:operator --workspace @tekzaya/api -- --email yo@ejemplo.com --name "Mi nombre"
+```
 
 ---
 
@@ -168,6 +182,7 @@ Las pruebas de integración usan la base `tekzaya_test`, las E2E `tekzaya_e2e` y
 apps/
   api/        Express 5 + Mongoose + Socket.IO + node-cron
   web/        React 19 + Vite + Tailwind 4 + TanStack Query + Recharts
+  console/    Consola de plataforma (plan SaaS F5), mismo stack que la web
 packages/
   shared/     Contrato Zod, motor de permisos y motor de SLA (lo usan los dos lados)
 e2e/          Recorridos de la defensa y accesibilidad (Playwright + axe)

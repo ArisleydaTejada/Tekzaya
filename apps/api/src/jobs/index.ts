@@ -5,6 +5,7 @@ import { getSettings } from "../modules/settings/settings.service";
 import { runAvailabilityReturn } from "./availability.job";
 import { runBillingJob } from "./billing.job";
 import { forEachTenant } from "./forEachTenant";
+import { recordJobRun, runPlatformSnapshot } from "../platform/snapshot";
 import { runLifecycleJobs } from "./lifecycle.job";
 import { runMaintenanceAlerts } from "./maintenanceAlerts.job";
 import { PREVENTIVE_HOUR, runPreventiveJob } from "./preventive.job";
@@ -20,10 +21,13 @@ async function safely(name: string, task: () => Promise<unknown>): Promise<void>
     // Cada trabajo corre por empresa, con su configuración (plan SaaS §3.5).
     const result = await forEachTenant(name, task);
     console.log(`[job:${name}]`, result);
+    // La consola (F5, pantalla Sistema) muestra qué empresas fallaron.
+    await recordJobRun(name, Object.entries(result).flatMap(([slug, value]) => (value === "error" ? [`${slug}: falló`] : [])));
   } catch (error) {
     // Un trabajo que falla no puede tumbar el proceso: el siguiente ciclo
     // reintenta, y mientras tanto la API sigue atendiendo peticiones.
     console.error(`[job:${name}] falló:`, error);
+    await recordJobRun(name, [error instanceof Error ? error.message : String(error)]);
   }
 }
 
@@ -71,12 +75,23 @@ export function startJobs(): void {
   // en la demostración se nota en la siguiente pasada.
   cron.schedule("41 * * * *", () => {
     void runBillingJob()
-      .then((result) => console.log("[job:facturacion]", result))
+      .then(async (result) => {
+        console.log("[job:facturacion]", result);
+        await recordJobRun("facturacion", Object.entries(result).flatMap(([slug, value]) => (value === "error" ? [`${slug}: falló`] : [])));
+      })
       .catch((error: unknown) => console.error("[job:facturacion] falló:", error));
   });
 
+  // Instantáneas de uso para la consola (plan SaaS §8.3): de noche, ayer cerrado y
+  // hoy en curso. Una pasada perdida se recupera en la siguiente noche.
+  cron.schedule("15 2 * * *", () => {
+    void runPlatformSnapshot()
+      .then((result) => console.log("[job:instantaneas-de-uso]", result))
+      .catch((error: unknown) => console.error("[job:instantaneas-de-uso] falló:", error));
+  });
+
   console.log(
-    "Trabajos programados activos: SLA (10 min), ciclo de vida, disponibilidad, preventivos, alertas de equipos y facturación (cada hora)",
+    "Trabajos programados activos: SLA (10 min), ciclo de vida, disponibilidad, preventivos, alertas de equipos y facturación (cada hora), instantáneas de uso (02:15)",
   );
 }
 

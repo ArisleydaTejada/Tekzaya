@@ -34,6 +34,11 @@ export function loginWithGoogle(credential: string): Promise<MeResponse> {
   });
 }
 
+/** Canjea el enlace de suplantación de la consola (plan SaaS F5, §8.4). */
+export function redeemImpersonation(token: string): Promise<MeResponse> {
+  return apiFetch("/auth/impersonate", meResponse, { method: "POST", body: JSON.stringify({ token }) });
+}
+
 export async function logout(): Promise<void> {
   await fetch("/api/v1/auth/logout", { method: "POST", credentials: "include" });
 }

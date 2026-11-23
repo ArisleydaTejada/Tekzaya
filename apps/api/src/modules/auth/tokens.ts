@@ -17,7 +17,14 @@ export interface TokenPayload {
    * sube y los tokens con la anterior dejan de valer. Ausente = 0.
    */
   ver?: number;
+  /**
+   * Sesión de suplantación (plan SaaS §8.4): un operador de la plataforma viendo
+   * la app como esta persona. Dura 30 minutos y no se renueva.
+   */
+  imp?: { op: string; name: string; ro: boolean };
 }
+
+export const IMPERSONATION_TTL_SECONDS = 30 * 60;
 
 /** El token corresponde a la sesión vigente del usuario. */
 export function isCurrentSession(payload: Pick<TokenPayload, "ver">, user: { sessionVersion?: number | null }): boolean {
@@ -72,6 +79,42 @@ export function issueSession(res: Response, user: { _id: unknown; sessionVersion
     ...common,
     maxAge: REFRESH_TTL_SECONDS * 1000,
   });
+}
+
+/** Solo la cookie de acceso, sin la de renovación: al vencer, se vuelve al login. */
+export function issueImpersonationSession(
+  res: Response,
+  user: { _id: unknown; sessionVersion?: number | null },
+  imp: NonNullable<TokenPayload["imp"]>,
+): void {
+  const payload: TokenPayload = {
+    sub: String(user._id),
+    tid: String(requireTenantId("Sesión")),
+    ver: user.sessionVersion ?? 0,
+    imp,
+  };
+  const common = { httpOnly: true, sameSite: "lax" as const, secure: isProduction, path: "/" };
+  res.clearCookie(REFRESH_COOKIE, { path: "/" });
+  res.cookie(ACCESS_COOKIE, sign(payload, secrets.access, IMPERSONATION_TTL_SECONDS), {
+    ...common,
+    maxAge: IMPERSONATION_TTL_SECONDS * 1000,
+  });
+}
+
+/** La suplantación de un token, con su vencimiento, para el aviso fijo de la app. */
+export function impersonationOf(token: string | undefined): { operatorName: string; readOnly: boolean; expiresAt: string } | null {
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, secrets.access) as TokenPayload & { exp?: number };
+    if (!payload.imp) return null;
+    return {
+      operatorName: payload.imp.name,
+      readOnly: payload.imp.ro,
+      expiresAt: new Date((payload.exp ?? 0) * 1000).toISOString(),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function clearSession(res: Response): void {

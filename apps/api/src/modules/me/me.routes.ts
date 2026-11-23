@@ -16,14 +16,16 @@ import { User } from "../../models/user.model";
 import { AvailabilityLog } from "../../models/support.models";
 import { assertPasswordPolicy, currentTenant, passwordPolicyOf } from "../access/access.service";
 import { buildMeResponse } from "../auth/auth.service";
-import { issueSession } from "../auth/tokens";
+import { ACCESS_COOKIE, impersonationOf, issueSession } from "../auth/tokens";
 import { currentEntitlements } from "../billing/entitlements";
 import { notify, supervisorsOf } from "../notifications/notifications.service";
 
 const router = Router();
 
-router.get("/me", async (_req, res) => {
-  res.json(await buildMeResponse(res.locals.actor.id));
+router.get("/me", async (req, res) => {
+  const me = await buildMeResponse(res.locals.actor.id);
+  const impersonation = impersonationOf((req.cookies as Record<string, string | undefined>)[ACCESS_COOKIE]);
+  res.json(impersonation ? { ...me, impersonation } : me);
 });
 
 // ── Mi perfil (pantalla "Administrar perfil") ─────────────

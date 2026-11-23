@@ -52,6 +52,11 @@ export const requireAuth: RequestHandler = (req: Request, res: Response, next: N
         next(new AppError(401, "session_expired", "Tu sesión se cerró: vuelve a entrar"));
         return;
       }
+      // Suplantación de solo lectura (plan SaaS §8.4): el operador ve, no cambia.
+      if (payload.imp?.ro && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+        next(new AppError(403, "impersonation_read_only", "Estás viendo la cuenta en modo de solo lectura"));
+        return;
+      }
       res.locals.actor = {
         id: String(user._id),
         areaId: String(user.areaId),

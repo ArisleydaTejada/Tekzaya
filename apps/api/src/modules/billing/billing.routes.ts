@@ -1,7 +1,6 @@
 import {
   advanceClockInput,
   checkoutInput,
-  DAY_MS,
   payInvoiceInput,
   PLAN_CODES,
   quoteInput,
@@ -16,24 +15,19 @@ import { Router, type RequestHandler } from "express";
 import { requireAdmin } from "../../middleware/auth";
 import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
-import { Invoice, Plan, Subscription, type InvoiceDoc } from "../../models/billing.models";
-import { Tenant } from "../../models/tenant.model";
-import { requireTenantId } from "../../tenancy/context";
-import { invalidateTenantCache } from "../../tenancy/resolveTenant";
+import { Invoice, Plan, type InvoiceDoc } from "../../models/billing.models";
+import { advanceBillingClock, advanceToNextRenewal, endTrialNow, failNextRenewal, markPaidByTransfer } from "./demo.service";
 import { currentEntitlements } from "./entitlements";
 import { invoicePdf } from "./invoicePdf";
 import {
   accountView,
-  billingNow,
   cancelSubscription,
   checkout,
   demoControlsEnabled,
-  markInvoicePaid,
   parseInvoiceNumber,
   payInvoice,
   quote,
   resumeSubscription,
-  runBillingCycle,
   toInvoiceView,
 } from "./payments.service";
 import { currentSubscription } from "./subscription.service";
@@ -112,46 +106,28 @@ const requireDemoControls: RequestHandler = (_req, _res, next) => {
 };
 
 router.post("/billing/demo/advance-clock", requireAdmin, requireDemoControls, validateBody(advanceClockInput), async (req, res) => {
-  const { days } = req.body as AdvanceClockInput;
-  await Tenant.updateOne({ _id: requireTenantId() }, { $inc: { billingClockOffsetDays: days } });
-  invalidateTenantCache();
-  const result = await runBillingCycle();
+  const result = await advanceBillingClock((req.body as AdvanceClockInput).days);
   res.json({ result, account: await accountView() });
 });
 
 router.post("/billing/demo/end-trial", requireAdmin, requireDemoControls, async (_req, res) => {
-  const tenant = (await Tenant.findById(requireTenantId()).lean())!;
-  const sub = await Subscription.findOne({});
-  if (sub?.status !== "trialing") throw new AppError(409, "not_trialing", "La empresa no está en prueba");
-  const ended = new Date(billingNow(tenant).getTime() - 1000);
-  await Subscription.updateOne({}, { $set: { trialEndsAt: ended, currentPeriodEnd: ended } });
-  await Tenant.updateOne({ _id: tenant._id }, { $set: { trialEndsAt: ended } });
-  invalidateTenantCache();
-  const result = await runBillingCycle();
+  const result = await endTrialNow();
   res.json({ result, account: await accountView() });
 });
 
 router.post("/billing/demo/fail-next-renewal", requireAdmin, requireDemoControls, async (_req, res) => {
-  const updated = await Subscription.updateOne({ status: "active" }, { $set: { forceRenewalFailure: true } });
-  if (!updated.matchedCount) throw new AppError(409, "not_active", "No hay una suscripción pagada que renovar");
-  res.json({ result: "la próxima renovación fallará", account: await accountView() });
+  const result = await failNextRenewal();
+  res.json({ result, account: await accountView() });
 });
 
 router.post("/billing/demo/invoices/:number/mark-paid", requireAdmin, requireDemoControls, async (req, res) => {
-  const invoice = await markInvoicePaid(String(req.params.number));
-  res.json({ result: `${invoice.number} marcada como pagada`, account: await accountView() });
+  const result = await markPaidByTransfer(String(req.params.number));
+  res.json({ result, account: await accountView() });
 });
 
 /** Adelanta el reloj justo hasta la próxima renovación o el fin de la prueba. */
 router.post("/billing/demo/next-renewal", requireAdmin, requireDemoControls, async (_req, res) => {
-  const tenant = (await Tenant.findById(requireTenantId()).lean())!;
-  const sub = await Subscription.findOne({}).lean();
-  const target = sub?.status === "trialing" ? sub.trialEndsAt : sub?.currentPeriodEnd;
-  if (!target) throw new AppError(409, "nothing_due", "No hay una renovación pendiente");
-  const days = Math.max(1, Math.ceil((target.getTime() - billingNow(tenant).getTime()) / DAY_MS));
-  await Tenant.updateOne({ _id: tenant._id }, { $inc: { billingClockOffsetDays: days } });
-  invalidateTenantCache();
-  const result = await runBillingCycle();
+  const result = await advanceToNextRenewal();
   res.json({ result, account: await accountView() });
 });
 

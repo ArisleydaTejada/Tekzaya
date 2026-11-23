@@ -14,6 +14,8 @@
     "migrate:tenancy": "tsx src/migrations/001-tenancy.ts",
     "migrate:plans": "tsx src/migrations/002-plans.ts",
     "migrate:billing": "tsx src/migrations/003-billing.ts",
+    "platform:operator": "tsx src/platform/createOperator.ts",
+    "platform:history": "tsx src/platform/historyCli.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
   },

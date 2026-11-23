@@ -50,6 +50,10 @@ const envSchema = z.object({
   // Se usan a partir de F2 y F5; opcionales para que la API arranque sin ellas.
   JWT_SECRET: z.string().min(32).optional(),
   JWT_REFRESH_SECRET: z.string().min(32).optional(),
+  // Consola de plataforma (plan SaaS F5): otro secreto, para que un token de una
+  // empresa nunca sirva en /platform aunque alguien lo copie a la otra cookie.
+  PLATFORM_JWT_SECRET: z.string().min(32).optional(),
+  CONSOLE_ORIGIN: z.string().default("http://localhost:5175"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   ALLOWED_GOOGLE_DOMAIN: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
@@ -97,6 +101,7 @@ function resolveSecret(value: string | undefined, name: string): string {
 export const secrets = {
   access: resolveSecret(env.JWT_SECRET, "JWT_SECRET"),
   refresh: resolveSecret(env.JWT_REFRESH_SECRET, "JWT_REFRESH_SECRET"),
+  platform: resolveSecret(env.PLATFORM_JWT_SECRET, "PLATFORM_JWT_SECRET"),
 };
 
 export const isGoogleConfigured = Boolean(env.GOOGLE_CLIENT_ID);

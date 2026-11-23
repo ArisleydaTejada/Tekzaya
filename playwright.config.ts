@@ -10,6 +10,8 @@ import { defineConfig, devices } from "@playwright/test";
  */
 const API_PORT = 4100;
 const WEB_PORT = 5174;
+/** Consola de plataforma (plan SaaS F5). */
+const CONSOLE_PORT = 5176;
 
 const apiEnv = {
   NODE_ENV: "test",
@@ -17,6 +19,7 @@ const apiEnv = {
   MONGODB_URI: "mongodb://localhost:27017/tekzaya_e2e",
   UPLOAD_DIR: "uploads/e2e",
   WEB_ORIGIN: `http://localhost:${WEB_PORT}`,
+  CONSOLE_ORIGIN: `http://localhost:${CONSOLE_PORT}`,
   // Vacías a propósito: una variable presente gana a la del .env.
   GEMINI_API_KEY: "",
   GOOGLE_CLIENT_ID: "",
@@ -65,6 +68,13 @@ export default defineConfig({
       command: `npm run dev --workspace @tekzaya/web -- --port ${WEB_PORT} --strictPort`,
       url: `http://localhost:${WEB_PORT}`,
       env: { API_PROXY_TARGET: `http://localhost:${API_PORT}` },
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      command: "npm run dev --workspace @tekzaya/console",
+      url: `http://localhost:${CONSOLE_PORT}`,
+      env: { API_PROXY_TARGET: `http://localhost:${API_PORT}`, CONSOLE_PORT: String(CONSOLE_PORT) },
       reuseExistingServer: false,
       timeout: 120_000,
     },

@@ -27,11 +27,13 @@ import { Message } from "../models/message.model";
 import { Attachment, AvailabilityLog, Notification, Settings, settingsId } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
-import { AREAS, INCIDENT_TICKETS, TICKET_TEMPLATES, USERS } from "./catalog";
+import { AREAS, DEMO_OPERATOR, INCIDENT_TICKETS, TICKET_TEMPLATES, USERS } from "./catalog";
 import { printMaintenanceSummary, seedMaintenance } from "./maintenance";
 import { createRandom } from "./random";
 import type { PlanCode } from "@tekzaya/shared";
-import { Subscription, SubscriptionEvent, UsageCounter } from "../models/billing.models";
+import { Invoice, Subscription, SubscriptionEvent, UsageCounter } from "../models/billing.models";
+import { PlatformAudit, PlatformUser, TenantNote, TenantUsageDaily } from "../models/platform.models";
+import { runPlatformSnapshot } from "../platform/snapshot";
 import { assignPlan } from "../modules/billing/subscription.service";
 import { AGENT_FILTER } from "../modules/billing/usage";
 import { seedPlans } from "./plans";
@@ -617,8 +619,13 @@ async function main(): Promise<void> {
     await Subscription.deleteMany({});
     await SubscriptionEvent.deleteMany({});
     await UsageCounter.deleteMany({});
+    await Invoice.deleteMany({});
+    await TenantUsageDaily.deleteMany({});
+    // La semilla recrea las empresas: lo que la auditoría decía de las anteriores ya no apunta a nada.
+    await PlatformAudit.deleteMany({});
+    await TenantNote.deleteMany({});
   });
-  await seedPlans();
+  await seedPlans({ overwrite: true });
 
   for (const company of COMPANIES) {
     const tenant = await Tenant.create({
@@ -643,10 +650,43 @@ async function main(): Promise<void> {
     { upsert: true },
   );
 
+  // Consola de plataforma (plan SaaS F5): 8 semanas de uso para las gráficas y un
+  // operador de demostración con su aplicación de códigos ya configurada.
+  await runPlatformSnapshot({ days: 56, now });
+  await seedDemoOperator();
+
   console.log(`\nContraseña de todas las cuentas: ${DEMO_PASSWORD}`);
   console.log("Sin subdominio se entra en «demo» (DEV_TENANT); la otra, en http://beta.localhost:5173");
 
   await mongoose.disconnect();
+}
+
+/**
+ * Dueño de la consola para la demostración, con un secreto TOTP conocido: se
+ * agrega a la aplicación de códigos con la clave que se imprime. Solo existe en
+ * la base de desarrollo; en producción el primero se crea con `platform:operator`.
+ */
+async function seedDemoOperator(): Promise<void> {
+  await runAsPlatform(() =>
+    PlatformUser.updateOne(
+      { email: DEMO_OPERATOR.email },
+      {
+        $set: {
+          name: DEMO_OPERATOR.name,
+          role: "owner",
+          status: "active",
+          passwordHash: bcrypt.hashSync(DEMO_PASSWORD, 10),
+          totpSecret: DEMO_OPERATOR.totpSecret,
+          totpEnabled: true,
+          totpLastStep: 0,
+          failedLoginAttempts: 0,
+        },
+        $unset: { lockedUntil: 1 },
+      },
+      { upsert: true },
+    ),
+  );
+  console.log(`Consola (http://localhost:5175): ${DEMO_OPERATOR.email}, clave TOTP ${DEMO_OPERATOR.totpSecret}`);
 }
 
 main().catch((error: unknown) => {

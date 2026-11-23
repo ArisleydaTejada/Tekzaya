@@ -70,7 +70,9 @@ export function AppShell() {
   }, [navigate]);
 
   return (
-    <div className="flex min-h-dvh bg-[var(--content-bg)]">
+    <div className="flex min-h-dvh flex-col bg-[var(--content-bg)]">
+      <ImpersonationBar />
+      <div className="flex min-h-0 flex-1">
       {/* Con teclado, el primer Tab salta el menú entero y va directo al contenido. */}
       <a
         href="#contenido"
@@ -150,6 +152,33 @@ export function AppShell() {
           </div>
         </main>
       </div>
+      </div>
+    </div>
+  );
+}
+
+const timeFormat = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Plan SaaS F5 (§8.4): un operador de la plataforma está viendo la app como esta
+ * persona. La franja no se puede cerrar: siempre se sabe en qué sesión se está.
+ */
+function ImpersonationBar() {
+  const { me, logout } = useAuth();
+  const imp = me?.impersonation;
+
+  if (!me || !imp) return null;
+
+  return (
+    <div role="status" className="sticky top-0 z-[70] flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-[#7a4100] px-4 py-1.5 text-sm font-medium text-white">
+      <span>
+        Estás viendo Tekzaya como {me.name}
+        {me.tenant ? ` (${me.tenant.name})` : ""} · {imp.readOnly ? "solo lectura" : "con escritura"} · hasta las{" "}
+        {timeFormat.format(new Date(imp.expiresAt))}
+      </span>
+      <button type="button" onClick={logout} className="rounded-md bg-white/20 px-2 py-0.5 font-semibold hover:bg-white/30">
+        Salir
+      </button>
     </div>
   );
 }

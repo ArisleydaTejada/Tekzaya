@@ -34,6 +34,10 @@ export const meResponse = user.extend({
   onboardingPending: z.boolean().optional(),
   /** Prueba, impago, solo lectura o suspensión (plan SaaS F4): los avisos fijos de la app. */
   billing: billingState.optional(),
+  /** Un operador de la plataforma viendo la app como esta persona (plan SaaS F5, §8.4). */
+  impersonation: z
+    .object({ operatorName: z.string(), readOnly: z.boolean(), expiresAt: z.string() })
+    .optional(),
 });
 export type MeResponse = z.infer<typeof meResponse>;
 
