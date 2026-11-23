@@ -17,11 +17,13 @@ test("la administradora ve su plan, el uso y la comparación de planes", async (
   await expect(page.getByRole("heading", { level: 2, name: "Profesional" })).toBeVisible();
   await expect(page.getByRole("meter", { name: "Técnicos" })).toBeVisible();
 
-  // La calculadora: 8 técnicos en Profesional anual = $2.400 (ejemplo del plan §4.2).
-  await page.getByRole("spinbutton", { name: "¿Cuántos técnicos?" }).fill("8");
+  // Precio fijo por plan, con un tope de técnicos; no se elige cuántos.
   await page.getByRole("radio", { name: "Anual" }).click();
   const pro = page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Profesional" }) });
-  await expect(pro.getByText(/Total: \$2[.,]400 al año/)).toBeVisible();
+  await expect(pro.getByText("/ año")).toBeVisible();
+  await expect(pro.getByText(/Equivale a \$[\d.,]+ al mes/)).toBeVisible();
+  await expect(pro.getByText("Hasta 50 técnicos")).toBeVisible();
+  await expect(page.getByRole("spinbutton", { name: "¿Cuántos técnicos?" })).toHaveCount(0);
 
   // Bajar a Básico avisa lo que se pierde.
   const basic = page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: "Básico" }) });

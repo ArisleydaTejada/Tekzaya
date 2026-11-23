@@ -100,7 +100,7 @@ export async function provisionTenant(data: {
     return String(admin._id);
   });
 
-  await assignPlan(tenant._id, TRIAL_PLAN_CODE, { status: "trialing", seats: 1 });
+  await assignPlan(tenant._id, TRIAL_PLAN_CODE, { status: "trialing" });
   invalidateTenantCache();
   const fresh = (await Tenant.findById(tenant._id).lean<TenantDoc>())!;
   return { tenant: fresh, adminId };

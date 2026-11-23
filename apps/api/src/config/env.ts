@@ -37,6 +37,16 @@ const envSchema = z.object({
   SMTP_URL: z.string().default("smtp://localhost:1025"),
   MAIL_FROM: z.string().default("Tekzaya <no-responder@tekzaya.local>"),
 
+  // Cobro (plan SaaS §7). Es un proyecto académico: la única pasarela es la
+  // simulada y no se mueve dinero. Los controles de demostración (adelantar el
+  // reloj de facturación, forzar un pago fallido…) se ven fuera de producción;
+  // BILLING_DEMO_CONTROLS=true los enciende también en la presentación.
+  BILLING_MODE: z.literal("simulated").default("simulated"),
+  BILLING_DEMO_CONTROLS: z
+    .enum(["true", "false"])
+    .transform((value) => value === "true")
+    .optional(),
+
   // Se usan a partir de F2 y F5; opcionales para que la API arranque sin ellas.
   JWT_SECRET: z.string().min(32).optional(),
   JWT_REFRESH_SECRET: z.string().min(32).optional(),

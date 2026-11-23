@@ -187,22 +187,21 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 ### 4.1 Principios
 
 1. **Un solo producto.** Todos los planes incluyen **Tickets y Mantenimiento**, con el vínculo entre ticket, activo y orden de trabajo. Así funciona hoy y es lo que diferencia a Tekzaya.
-2. **Cobrar por técnico, no por persona.** Lo que da valor es quien atiende tickets u órdenes. Los **solicitantes son ilimitados** en todos los planes. Es un argumento de venta fuerte y ya existe el rol `requester`.
+2. **Precio fijo por plan, con un límite de técnicos.** Cada empresa paga lo mismo cada mes según su plan, tenga los técnicos que tenga dentro del tope. No se cobra por técnico ni se eligen "técnicos contratados": para tener más, se sube de plan. Los **solicitantes son ilimitados** en todos los planes. Es un argumento de venta fuerte y ya existe el rol `requester`.
 3. **Tres niveles**, no cinco. Cada nivel resuelve un tamaño de empresa distinto: se diferencian por límites y funciones avanzadas.
 4. **Prueba gratis de 14 días** del plan Profesional, sin tarjeta.
 
 ### 4.2 Propuesta de planes
 
-> Precios de referencia en USD, por técnico al mes, con facturación mensual. La anual lleva **2 meses gratis** (unos 17 % de descuento). Como el cobro es simulado (§7), estos números sirven para la demostración y para calcular las métricas de la consola.
+> Precios de referencia en USD, por empresa al mes, con facturación mensual. La anual lleva **2 meses gratis** (unos 17 % de descuento). Como el cobro es simulado (§7), estos números sirven para la demostración y para calcular las métricas de la consola.
 
 | | **Básico** | **Profesional** | **Empresa** |
 |---|---|---|---|
 | Para quién | Equipos pequeños que empiezan a ordenar sus solicitudes y equipos | Empresas medianas con varias áreas | Organizaciones grandes o con requisitos de seguridad |
-| **Precio por técnico / mes** | **$15** | **$30** | **$55** |
-| Precio anual por técnico | $150 | $300 | $550 |
+| **Precio por empresa / mes** | **$20** | **$60** | **$120** |
+| Precio anual por empresa | $200 | $600 | $1.200 |
 | Incluye | Tickets + Mantenimiento | Tickets + Mantenimiento | Tickets + Mantenimiento |
-| Mínimo de técnicos | 1 | 3 | 10 |
-| Máximo de técnicos | 5 | 50 | Sin límite |
+| Técnicos (límite) | Hasta 5 | Hasta 50 | Sin límite |
 | Solicitantes | Ilimitados | Ilimitados | Ilimitados |
 | Áreas | 2 | Ilimitadas | Ilimitadas |
 | Activos | 100 | 2.000 | Ilimitados |
@@ -228,10 +227,10 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 - **Básico** deja usar todo el flujo (tickets, activos, órdenes, preventivos) con límites bajos, para que una empresa pequeña vea el producto completo.
 - **Profesional** suma lo que necesita una empresa con varias áreas: SLA configurable, asignación automática, repuestos, reportes propios e IA. Es el plan "Más elegido".
 - **Empresa** suma seguridad e identidad: SSO, dominio propio y auditoría sin límite.
-- El **mínimo de 3 técnicos** en Profesional fija un ingreso mínimo de $90 al mes por cliente.
+- El **precio no cambia con los técnicos**: una empresa sabe cuánto paga cada mes y no tiene que decidir cuántos técnicos "contrata". El tope de técnicos es lo que empuja a subir de plan.
 - La **IA** tiene cupo porque cuesta dinero por cada uso. Se venden paquetes extra (por ejemplo, 1.000 acciones por $10).
 
-**Cuenta de ejemplo:** una empresa con 8 técnicos en Profesional anual paga 8 × $300 = **$2.400 al año**.
+**Cuenta de ejemplo:** una empresa con 8 técnicos en Profesional anual paga **$600 al año**, lo mismo que si tuviera 3 o 50.
 
 ### 4.3 Modelo de datos
 
@@ -240,11 +239,11 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 {
   _id, code: "pro", name: "Profesional", isPublic: true, isActive: true,
   prices: [
-    { interval: "month", amount: 3000, currency: "USD" },   // centavos por técnico
-    { interval: "year",  amount: 30000, currency: "USD" }
+    { interval: "month", amount: 6000, currency: "USD" },   // centavos por empresa
+    { interval: "year",  amount: 60000, currency: "USD" }
   ],
   limits: {
-    minAgents: 3, maxAgents: 50, maxAreas: null, maxAssets: 2000,
+    maxAgents: 50, maxAreas: null, maxAssets: 2000,
     storageGb: 50, storageGbPerAgent: 2, aiActionsPerMonth: 500, maxPreventivePlans: null,
     auditRetentionDays: 365
   },
@@ -254,8 +253,7 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 
 // Subscription: una activa por empresa
 {
-  _id, tenantId, planId, interval: "month",
-  seats: 8,                       // técnicos contratados
+  _id, tenantId, planId, interval: "month",      // sin "técnicos contratados": el precio es del plan
   status: "trialing" | "active" | "past_due" | "canceled" | "incomplete",
   currentPeriodStart, currentPeriodEnd, cancelAtPeriodEnd, trialEndsAt,
   paymentMethod?: { brand: "visa", last4: "4242", testCard: "success" }  // §7: tarjeta de prueba
@@ -302,7 +300,7 @@ Adaptar también `seed.ts`, `seed-maintenance.ts` y `refresh-dates.ts` para que 
 | SLA configurable | `PATCH /settings` rechaza cambios en plazos, jornada o festivos. Guardar sin cambios y cambiar la zona horaria siguen permitidos |
 | Asignación automática | Solo en la interfaz: el reparto se calcula en el navegador y se guarda con las asignaciones normales |
 
-**Pendiente para fases siguientes:** los avisos por correo del 80 % y del 100 % (en F2 son avisos dentro de la app, uno por mes y umbral) llegan con el correo de §6. El plazo de 14 días al bajar de plan, que hoy solo se anuncia en la comparación (`downgradeConflicts`), se aplica cuando el cambio de plan sea real, en F4.
+**Pendiente para fases siguientes:** los avisos por correo del 80 % y del 100 % (en F2 son avisos dentro de la app, uno por mes y umbral) llegan con el correo de §6. El plazo de 14 días al bajar de plan se aplica desde F4 (ver §7.8).
 
 ---
 
@@ -414,12 +412,12 @@ Cualquier fecha futura y cualquier CVC de 3 dígitos sirven. La página de pago 
 
 ### 7.4 Flujo
 
-1. Al terminar la prueba, o antes si el cliente lo decide: **Administración → Plan y facturación → Elegir plan**, con plan, intervalo y número de técnicos. El precio total se calcula en vivo.
+1. Al terminar la prueba, o antes si el cliente lo decide: **Administración → Plan y facturación → Elegir plan**, con plan e intervalo. El precio es fijo por plan y el total con prorrateo se calcula en vivo.
 2. **Página de pago simulada** en `apps/web` (`/facturacion/pagar`): formulario de tarjeta con las tarjetas de prueba. Espera de 1 a 2 segundos con "Procesando pago…" para que se sienta real.
 3. **La API** llama a `SimulatedGateway.charge()`, que decide el resultado según la tarjeta y luego hace lo mismo que haría un webhook real:
    - Aprobado → crea la `Subscription`, pone la empresa en `active`, genera la factura y registra el evento.
    - Rechazado → no cambia nada y muestra el motivo.
-4. **Cambiar el número de técnicos o de plan** calcula el prorrateo de los días que faltan y genera una factura por la diferencia.
+4. **Cambiar de plan o de intervalo** calcula el prorrateo de los días que faltan y genera una factura por la diferencia.
 5. **Renovación:** el job diario `billing.job.ts` cobra a las suscripciones cuyo período terminó, con el comportamiento de la tarjeta guardada.
 6. **Cancelar:** la suscripción sigue activa hasta el final del período y luego pasa a `canceled`.
 
@@ -453,10 +451,39 @@ Para enseñar todo el ciclo en una presentación sin esperar días:
 
 ### 7.8 Definición de listo
 
-- [ ] Pruebas de cada tarjeta: aprobada, rechazada, fondos insuficientes y renovación fallida.
-- [ ] Prueba: un número que no está en la lista → rechazado sin llegar a la pasarela.
-- [ ] Prueba E2E: prueba → pago → renovación fallida → `past_due` → solo lectura → pago → `active`, usando el adelanto del reloj.
-- [ ] La franja "Modo demostración" aparece en todas las pantallas de facturación.
+- [x] Pruebas de cada tarjeta: aprobada, rechazada, fondos insuficientes y renovación fallida (`modules/billing/payments.test.ts`), más la Mastercard.
+- [x] Prueba: un número que no está en la lista → rechazado sin llegar a la pasarela. La pasarela se espía con `setBillingGateway` y no recibe ninguna llamada.
+- [x] Prueba E2E: prueba → pago → renovación fallida → `past_due` → solo lectura → pago → `active`, usando el adelanto del reloj (`e2e/17-cobro.spec.ts`, en una empresa recién registrada).
+- [x] La franja "Modo demostración" aparece en todas las pantallas de facturación: Plan y facturación, la página de pago y el pago de una factura. También va en el pie de cada correo de cobro y en el PDF.
+
+**Qué se hizo en F4:**
+
+| Pieza | Dónde |
+|---|---|
+| `BillingGateway` y `SimulatedGateway` (`createCheckout`, `charge`, `updateSeats`, `cancel`, `refund`) | `modules/billing/gateway.ts` |
+| Tarjetas de prueba, validación del formulario y tramos del impago | `packages/shared/src/payments.ts` |
+| Cotización con prorrateo, pago, cambio de plan, cancelar y reactivar | `modules/billing/payments.service.ts`; rutas `POST /billing/quote`, `/checkout`, `/cancel` y `/resume` |
+| `Invoice` con secuencia `FAC-0001` por empresa y PDF de demostración | `models/billing.models.ts`, `modules/billing/invoicePdf.ts` y `GET /billing/invoices/:number/pdf` |
+| Renovaciones, fin de la prueba, impago, solo lectura, suspensión, baja y avisos por correo | `jobs/billing.job.ts` (cada hora, idempotente) y `runBillingCycle` |
+| Corte por tramos en la API: solo lectura (403 `billing_read_only`) y suspendida (403 `billing_suspended`, solo entra el administrador) | `modules/billing/gate.ts`, después de `requireAuth` |
+| Página de pago simulado, con "Usar" en cada tarjeta y "Procesando pago…" | `apps/web/src/pages/PagarPage.tsx` (`/facturacion/pagar`) |
+| Suscripción, facturas, pago pendiente y controles de la demostración | `pages/admin/BillingSections.tsx` |
+| Aviso fijo del impago en toda la app y pantalla de acceso suspendido | `AppShell.tsx` (`BillingNotice`) y `RequireAuth.tsx` |
+| Plazo de 14 días al bajar de plan con cosas de sobra (pendiente de F2) | `Tenant.downgradeGrace` y `entitlementsOf` |
+| Migración: tarjeta 4242 para las suscripciones pagadas sin tarjeta | `migrations/003-billing.ts` (`npm run migrate:billing`) |
+
+**Decisiones que cambian el plan:**
+
+- **Los controles de demostración (§7.7) viven por ahora en Plan y facturación**, no en la consola, porque F5 no existe y la prueba E2E los necesita. Solo se ven fuera de producción o con `BILLING_DEMO_CONTROLS=true`. Las funciones están en el servicio y la consola las reutilizará. "Generar historial" (12 meses de eventos para las gráficas) queda para F5, que es quien lo usa.
+- **La prueba que termina sin pagar entra en el mismo período de gracia que un impago**: 7 días con todo, 7 en solo lectura y luego suspendida. El plan no decía qué pasaba.
+- **Una renovación fallida avanza el período igual**: la factura fallida es la del período nuevo y, al pagarla, la empresa vuelve a `active` sin cambiar fechas. Mientras haya una factura impaga no se puede cambiar de plan.
+- **Bajar de plan no devuelve dinero: deja saldo a favor**, que se descuenta en la siguiente renovación. Pasar de mensual a anual (o al revés) abre un período nuevo desde ese día, con crédito por los días no usados.
+- **El plazo de 14 días tras bajar de plan** mantiene los límites más generosos del plan anterior; las funciones sí se pierden al momento. Al terminar, se avisa al administrador.
+- **Una empresa suspendida ya no se rechaza en `resolveTenant`**: su administrador tiene que poder entrar a pagar. La frena `billingGate`, y el login de cualquier otra persona responde 403 `billing_suspended`. Las canceladas siguen fuera.
+- **A los 90 días de cancelada, la empresa se da de baja con `deletedAt`.** El borrado físico de sus documentos y adjuntos es el job de §10, que todavía no existe.
+- **Las suscripciones asignadas a mano** (semilla, migración y, más adelante, la consola) reciben la tarjeta 4242 para que su renovación no falle.
+- **El PDF se genera sin dependencias**: una sola página con las fuentes estándar de PDF.
+- **Precio fijo por plan en vez de por técnico** (decidido después de cerrar F4): se quitaron `seats` de la suscripción y `minAgents` del catálogo; los técnicos son solo el límite `maxAgents`. Los precios pasaron a $20, $60 y $120 al mes. `npm run migrate:billing` pone el catálogo al día y limpia `seats` de las suscripciones.
 
 ---
 
@@ -509,7 +536,7 @@ Para enseñar todo el ciclo en una presentación sin esperar días:
 | Pagos fallidos | Tabla | Cobros que hay que seguir |
 
 **2. Clientes.** Tabla con búsqueda, filtros (plan, estado, país, fecha de alta) y exportación CSV.
-Columnas: empresa, subdominio, plan, estado, técnicos usados / contratados, solicitantes, activos, MRR, fecha de alta, último acceso y salud.
+Columnas: empresa, subdominio, plan, estado, técnicos usados / límite del plan, solicitantes, activos, MRR, fecha de alta, último acceso y salud.
 
 **Salud del cliente** (verde, ámbar o rojo): combina el uso en los últimos 14 días, la tendencia de usuarios activos, los pagos fallidos y los límites al 100 %. Sirve para anticipar bajas.
 
@@ -570,7 +597,7 @@ Columnas: empresa, subdominio, plan, estado, técnicos usados / contratados, sol
 | 4 | **Todo en una plataforma** | Dos bloques: **Tickets** y **Mantenimiento**, cada uno con 3 o 4 beneficios y una captura. Debajo, cómo se unen: un ticket se vincula a un equipo y se convierte en orden de trabajo | Deja claro que es un solo producto, no dos |
 | 5 | **Cómo funciona** | 3 pasos: el empleado reporta → el área atiende con SLA → el panel mide | Diagrama simple o animación corta |
 | 6 | **Funciones destacadas** | SLA en horario laboral, IA que prioriza y sugiere, Kanban, preventivos automáticos, reportes con 11 tipos de gráfica, solicitantes ilimitados | Cuadrícula con iconos, sin párrafos largos |
-| 7 | **Precios** | Selector mensual / anual y las 3 columnas, con "Más elegido" en Profesional. Todos los planes dicen "Incluye Tickets y Mantenimiento" | Calculadora: "¿Cuántos técnicos?" → precio total |
+| 7 | **Precios** | Selector mensual / anual y las 3 columnas, con "Más elegido" en Profesional. Todos los planes dicen "Incluye Tickets y Mantenimiento" | Precio fijo por plan y, debajo, "Hasta N técnicos" |
 | 8 | **Preguntas frecuentes** | ¿Qué es un técnico? ¿Los solicitantes pagan? ¿Puedo cambiar de plan? ¿Dónde se guardan mis datos? ¿Qué pasa al terminar la prueba? | Responde las objeciones antes de que frenen la compra |
 | 9 | **Llamada final** | Repetir el botón de prueba con una frase corta | — |
 | 10 | **Pie** | Producto, precios, contacto, términos, privacidad, iniciar sesión. Nota: "Proyecto académico" | — |
@@ -636,7 +663,7 @@ Columnas: empresa, subdominio, plan, estado, técnicos usados / contratados, sol
 
 **F3:** login con marca por empresa, Administración → Acceso, login por correo en `app.`, registro, verificación de correo, asistente de 3 pasos, subdominios reservados y correo con Mailpit.
 
-**F4:** `BillingGateway` + `SimulatedGateway`, tarjetas de prueba, página de pago simulada, `Invoice` con PDF de demostración, prorrateo, `billing.job.ts`, estados con período de gracia y controles de demostración.
+**F4 (hecha):** `BillingGateway` + `SimulatedGateway`, tarjetas de prueba, página de pago simulada, `Invoice` con PDF de demostración, prorrateo, `billing.job.ts`, estados con período de gracia y controles de demostración.
 
 **F5:** `apps/console`, `PlatformUser` con dos pasos, rutas `/platform/v1`, `platformSnapshot.job.ts`, las 8 pantallas, suplantación auditada y `platform_audit_log`.
 

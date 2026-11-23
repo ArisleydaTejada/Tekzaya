@@ -145,17 +145,18 @@ describe("una sesión no cruza de empresa", () => {
     expect(me.body.tenant).toMatchObject({ slug: "beta", name: "Beta S.A." });
   });
 
-  it("una empresa que no existe responde 404, una suspendida 403", async () => {
+  it("una empresa que no existe responde 404, una cancelada 403", async () => {
     const missing = await request(app).get("/api/v1/auth/session").set("X-Tenant", "nadie");
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe("tenant_not_found");
 
-    await Tenant.updateOne({ _id: beta.tenant }, { $set: { status: "suspended" } });
+    // Suspendida por impago sí entra: su administrador paga (F4, `billing/payments.test.ts`).
+    await Tenant.updateOne({ _id: beta.tenant }, { $set: { status: "canceled" } });
     invalidateTenantCache();
     try {
-      const suspended = await request(app).get("/api/v1/auth/session").set("X-Tenant", "beta");
-      expect(suspended.status).toBe(403);
-      expect(suspended.body.error.code).toBe("tenant_unavailable");
+      const canceled = await request(app).get("/api/v1/auth/session").set("X-Tenant", "beta");
+      expect(canceled.status).toBe(403);
+      expect(canceled.body.error.code).toBe("tenant_unavailable");
     } finally {
       await Tenant.updateOne({ _id: beta.tenant }, { $set: { status: "active" } });
       invalidateTenantCache();

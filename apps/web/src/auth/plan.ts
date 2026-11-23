@@ -1,4 +1,10 @@
-import { UNLIMITED_ENTITLEMENTS, type Entitlements, type PlanFeature } from "@tekzaya/shared";
+import {
+  UNLIMITED_ENTITLEMENTS,
+  type BillingInterval,
+  type Entitlements,
+  type PlanCode,
+  type PlanFeature,
+} from "@tekzaya/shared";
 import { useAuth } from "./AuthContext";
 
 /**
@@ -15,3 +21,14 @@ export function useHasFeature(feature: PlanFeature): boolean {
 
 /** Dónde se cambia de plan. Solo el administrador entra; al resto se le pide que hable con él. */
 export const PLAN_PATH = "/administracion/plan";
+
+/** Página de pago simulado (plan SaaS F4, §7.4). */
+export const PAY_PATH = "/facturacion/pagar";
+
+export function payPlanPath(plan: PlanCode, interval: BillingInterval): string {
+  return `${PAY_PATH}?${new URLSearchParams({ plan, interval }).toString()}`;
+}
+
+export function payInvoicePath(number: string): string {
+  return `${PAY_PATH}?${new URLSearchParams({ factura: number }).toString()}`;
+}

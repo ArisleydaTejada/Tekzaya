@@ -3,6 +3,7 @@ import { wallClockIn } from "@tekzaya/shared";
 import { env } from "../config/env";
 import { getSettings } from "../modules/settings/settings.service";
 import { runAvailabilityReturn } from "./availability.job";
+import { runBillingJob } from "./billing.job";
 import { forEachTenant } from "./forEachTenant";
 import { runLifecycleJobs } from "./lifecycle.job";
 import { runMaintenanceAlerts } from "./maintenanceAlerts.job";
@@ -65,9 +66,18 @@ export function startJobs(): void {
       }),
   );
 
+  // Facturación simulada (plan SaaS F4): una vez por hora aunque sea "diaria".
+  // Es idempotente, así que repetirla no cobra dos veces, y un reloj adelantado
+  // en la demostración se nota en la siguiente pasada.
+  cron.schedule("41 * * * *", () => {
+    void runBillingJob()
+      .then((result) => console.log("[job:facturacion]", result))
+      .catch((error: unknown) => console.error("[job:facturacion] falló:", error));
+  });
+
   console.log(
-    "Trabajos programados activos: SLA (10 min), ciclo de vida, disponibilidad, preventivos y alertas de equipos (cada hora)",
+    "Trabajos programados activos: SLA (10 min), ciclo de vida, disponibilidad, preventivos, alertas de equipos y facturación (cada hora)",
   );
 }
 
-export { runAvailabilityReturn, runLifecycleJobs, runMaintenanceAlerts, runPreventiveJob, runSlaWatch };
+export { runAvailabilityReturn, runBillingJob, runLifecycleJobs, runMaintenanceAlerts, runPreventiveJob, runSlaWatch };

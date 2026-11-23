@@ -11,6 +11,7 @@ import request from "supertest";
 import { createApp } from "../app";
 import { env } from "../config/env";
 import { Area } from "../models/area.model";
+import { Invoice, Subscription, SubscriptionEvent } from "../models/billing.models";
 import { Counter, counterId } from "../models/counter.model";
 import { clearMaintenanceData } from "../models/maintenance.models";
 import { Message } from "../models/message.model";
@@ -75,6 +76,9 @@ export async function resetDatabase(): Promise<Fixture> {
       Settings.deleteMany({}),
       Counter.deleteMany({}),
       Signup.deleteMany({}),
+      Subscription.deleteMany({}),
+      SubscriptionEvent.deleteMany({}),
+      Invoice.deleteMany({}),
       clearMaintenanceData(),
     ]),
   );

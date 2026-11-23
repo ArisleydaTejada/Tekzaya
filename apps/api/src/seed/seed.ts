@@ -631,7 +631,7 @@ async function main(): Promise<void> {
     // La semilla escribe directo en los modelos, sin pasar por los límites: una
     // empresa puede quedar por encima de su plan, como tras bajar de plan (§4.4).
     const agents = await runAsTenant(tenant._id, async () => await User.countDocuments(AGENT_FILTER));
-    await assignPlan(tenant._id, company.plan, { seats: agents, now });
+    await assignPlan(tenant._id, company.plan, { now });
     console.log(`  plan ${company.plan}, ${agents} técnicos`);
   }
 

@@ -15,13 +15,16 @@ import {
 } from "@tekzaya/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { billingKeys, getBilling } from "../../api/billing";
+import { Link } from "react-router-dom";
+import { billingKeys, getBilling, getBillingAccount } from "../../api/billing";
+import { payPlanPath } from "../../auth/plan";
 import { CheckIcon, LockIcon } from "../../components/icons";
+import { DemoControlsSection, InvoicesSection, PendingPayment, SubscriptionSection } from "./BillingSections";
 
 /**
- * Administración → Plan y facturación (plan SaaS §4.5): el plan actual, el uso
- * frente a los límites y los planes para comparar. Cambiar de plan con pago
- * llega con el cobro simulado (F4); aquí ya se ve qué cuesta y qué sobraría.
+ * Administración → Plan y facturación (plan SaaS §4.5 y §7): el plan actual, el
+ * uso frente a los límites, los planes para comparar y elegir, la suscripción,
+ * las facturas y, fuera de producción, los controles de la demostración.
  */
 
 const STATUS_LABEL: Record<SubscriptionStatus, string> = {
@@ -46,6 +49,7 @@ function amount(row: Pick<UsageRow, "key">, n: number): string {
 
 export function PlanFacturacionTab() {
   const { data, isLoading, isError } = useQuery({ queryKey: billingKeys.overview, queryFn: getBilling });
+  const account = useQuery({ queryKey: billingKeys.account, queryFn: getBillingAccount });
 
   if (isLoading) return <div role="status" aria-label="Cargando plan" className="h-64 animate-pulse rounded-2xl bg-[var(--content-surface)]" />;
 
@@ -60,9 +64,13 @@ export function PlanFacturacionTab() {
       >
         Modo demostración: no se realizan cobros reales.
       </p>
+      {account.data && <PendingPayment account={account.data} />}
       <CurrentPlan data={data} />
+      {account.data && <SubscriptionSection account={account.data} />}
       <UsageSection rows={data.usage} />
       <PlansSection data={data} />
+      {account.data && <InvoicesSection invoices={account.data.invoices} />}
+      {account.data?.demoControls && <DemoControlsSection account={account.data} />}
     </div>
   );
 }
@@ -86,9 +94,8 @@ function CurrentPlan({ data }: { data: BillingOverview }) {
         </p>
       </div>
       {sub && (
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
           <Fact label="Estado" value={STATUS_LABEL[sub.status]} />
-          <Fact label="Técnicos contratados" value={String(sub.seats)} />
           <Fact label="Facturación" value={sub.interval === "year" ? "Anual" : "Mensual"} />
           {sub.status === "trialing" && sub.trialEndsAt ? (
             <Fact label="La prueba termina" value={dateFormat.format(new Date(sub.trialEndsAt))} />
@@ -174,77 +181,56 @@ function UsageBar({ row }: { row: UsageRow }) {
 }
 
 function PlansSection({ data }: { data: BillingOverview }) {
-  const agents = data.usage.find((row) => row.key === "agents")?.used ?? 1;
   const [interval, setInterval] = useState<BillingInterval>(data.subscription?.interval ?? "month");
-  const [seats, setSeats] = useState(Math.max(1, data.subscription?.seats ?? agents));
 
   return (
-    <section aria-labelledby="planes" id="planes">
+    <section aria-labelledby="planes-titulo" id="planes">
       <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 id="planes" className="font-display text-lg font-semibold text-[var(--content-ink)]">
+          <h2 id="planes-titulo" className="font-display text-lg font-semibold text-[var(--content-ink)]">
             Cambiar de plan
           </h2>
-          <p className="text-sm text-[var(--content-ink-dim)]">Precio por técnico. La facturación anual lleva 2 meses gratis.</p>
+          <p className="text-sm text-[var(--content-ink-dim)]">
+            Precio fijo por empresa: cada plan admite hasta cierto número de técnicos. La facturación anual lleva 2 meses gratis.
+          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm text-[var(--content-ink)]">
-            ¿Cuántos técnicos?
-            <input
-              type="number"
-              min={1}
-              max={9999}
-              value={seats}
-              onChange={(event) => setSeats(Math.max(1, Number(event.target.value) || 1))}
-              className="w-20 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1 tabular"
-            />
-          </label>
-          <div role="radiogroup" aria-label="Período de facturación" className="flex rounded-lg border border-[var(--content-border)] p-0.5">
-            {(["month", "year"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={interval === value}
-                onClick={() => setInterval(value)}
-                className={`rounded-md px-3 py-1 text-sm font-medium ${
-                  interval === value ? "bg-accent text-white" : "text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
-                }`}
-              >
-                {value === "month" ? "Mensual" : "Anual"}
-              </button>
-            ))}
-          </div>
+        <div role="radiogroup" aria-label="Período de facturación" className="flex rounded-lg border border-[var(--content-border)] p-0.5">
+          {(["month", "year"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={interval === value}
+              onClick={() => setInterval(value)}
+              className={`rounded-md px-3 py-1 text-sm font-medium ${
+                interval === value ? "bg-accent text-white" : "text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
+              }`}
+            >
+              {value === "month" ? "Mensual" : "Anual"}
+            </button>
+          ))}
         </div>
       </div>
       <ul className="grid gap-4 lg:grid-cols-3">
         {data.plans.map((plan) => (
-          <PlanCard key={plan.code} plan={plan} data={data} interval={interval} seats={seats} />
+          <PlanCard key={plan.code} plan={plan} data={data} interval={interval} />
         ))}
       </ul>
       <p className="mt-3 text-xs text-[var(--content-ink-dim)]">
-        El cambio de plan se confirma en la página de pago simulado, que llega con el cobro de demostración.
+        El cambio se confirma en la página de pago simulado. A mitad de período se cobra o se acredita solo la diferencia de los
+        días que faltan.
       </p>
     </section>
   );
 }
 
-function PlanCard({
-  plan,
-  data,
-  interval,
-  seats,
-}: {
-  plan: PlanDefinition;
-  data: BillingOverview;
-  interval: BillingInterval;
-  seats: number;
-}) {
+function PlanCard({ plan, data, interval }: { plan: PlanDefinition; data: BillingOverview; interval: BillingInterval }) {
   const current = plan.code === data.entitlements.planCode;
-  const billedSeats = Math.max(seats, plan.limits.minAgents);
-  const total = priceFor(plan, interval, seats);
-  const perSeat = plan.prices.find((price) => price.interval === interval)?.amount ?? 0;
-  const tooMany = plan.limits.maxAgents !== null && seats > plan.limits.maxAgents;
+  const sub = data.subscription;
+  const paying = sub?.status === "active";
+  // Lo que ya está pagado (mismo plan e intervalo) no es un cambio.
+  const unchanged = current && paying && sub.interval === interval;
+  const price = priceFor(plan, interval);
 
   const { overLimits, lostFeatures } = current
     ? { overLimits: [], lostFeatures: [] }
@@ -269,17 +255,16 @@ function PlanCard({
       </div>
       <p className="mt-1 text-sm text-[var(--content-ink-dim)]">{plan.tagline}</p>
       <p className="mt-4">
-        <span className="font-display text-3xl font-semibold tabular text-[var(--content-ink)]">{formatUsd(perSeat)}</span>
-        <span className="text-sm text-[var(--content-ink-dim)]"> / técnico / {interval === "month" ? "mes" : "año"}</span>
+        <span className="font-display text-3xl font-semibold tabular text-[var(--content-ink)]">{formatUsd(price)}</span>
+        <span className="text-sm text-[var(--content-ink-dim)]"> / {interval === "month" ? "mes" : "año"}</span>
       </p>
-      <p className="mt-1 text-sm tabular text-[var(--content-ink)]">
-        Total: <strong>{formatUsd(total)}</strong> {interval === "month" ? "al mes" : "al año"}
-        {billedSeats > seats && <span className="text-[var(--content-ink-dim)]"> (mínimo {plan.limits.minAgents} técnicos)</span>}
+      <p className="mt-1 text-sm text-[var(--content-ink-dim)]">
+        {interval === "year" ? `Equivale a ${formatUsd(Math.round(price / 12))} al mes. ` : ""}Para toda la empresa.
       </p>
 
       <ul className="mt-4 flex flex-col gap-1.5 text-sm text-[var(--content-ink)]">
         <li>Tickets + Mantenimiento</li>
-        <li>{plan.limits.maxAgents === null ? "Técnicos sin límite" : `Hasta ${plan.limits.maxAgents} técnicos`}</li>
+        <li className="font-medium">{plan.limits.maxAgents === null ? "Técnicos sin límite" : `Hasta ${plan.limits.maxAgents} técnicos`}</li>
         <li>Solicitantes ilimitados</li>
         <li>{plan.limits.maxAreas === null ? "Áreas ilimitadas" : `${plan.limits.maxAreas} áreas`}</li>
         <li>{plan.limits.maxAssets === null ? "Activos ilimitados" : `${formatCount(plan.limits.maxAssets)} activos`}</li>
@@ -298,9 +283,8 @@ function PlanCard({
         ))}
       </ul>
 
-      {(overLimits.length > 0 || lostFeatures.length > 0 || tooMany) && (
+      {(overLimits.length > 0 || lostFeatures.length > 0) && (
         <div role="note" className="mt-4 rounded-lg border border-amber/40 bg-amber/10 p-3 text-xs text-[var(--content-ink)]">
-          {tooMany && <p>Este plan admite hasta {plan.limits.maxAgents} técnicos.</p>}
           {overLimits.map((row) => (
             <p key={row.key}>
               {row.label}: usas {amount(row, row.used)} y este plan permite {amount(row, row.newLimit)}.
@@ -312,13 +296,22 @@ function PlanCard({
       )}
 
       <div className="min-h-4 flex-1" />
-      <button
-        type="button"
-        disabled
-        className="rounded-lg border border-[var(--content-border)] px-3 py-2 text-sm font-semibold text-[var(--content-ink-dim)] disabled:cursor-not-allowed"
-      >
-        {current ? "Plan actual" : `Elegir ${plan.name} · próximamente`}
-      </button>
+      {unchanged ? (
+        <span className="rounded-lg border border-[var(--content-border)] px-3 py-2 text-center text-sm font-semibold text-[var(--content-ink-dim)]">
+          Plan actual
+        </span>
+      ) : (
+        <Link
+          to={payPlanPath(plan.code, interval)}
+          className={`rounded-lg px-3 py-2 text-center text-sm font-semibold ${
+            plan.highlighted || current
+              ? "bg-accent text-white hover:bg-accent-dim"
+              : "border border-accent/40 text-accent-ink hover:bg-accent/10"
+          }`}
+        >
+          {current && paying ? `Pasar a facturación ${interval === "year" ? "anual" : "mensual"}` : `Elegir ${plan.name}`}
+        </Link>
+      )}
     </li>
   );
 }

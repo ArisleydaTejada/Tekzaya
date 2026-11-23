@@ -1,4 +1,12 @@
-import { DEFAULT_SETTINGS, FEATURE_NOT_IN_PLAN, LIMIT_REACHED, type LimitsOverride, type PlanCode } from "@tekzaya/shared";
+import {
+  DEFAULT_SETTINGS,
+  FEATURE_NOT_IN_PLAN,
+  LIMIT_REACHED,
+  PLAN_CATALOG,
+  priceFor,
+  type LimitsOverride,
+  type PlanCode,
+} from "@tekzaya/shared";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Subscription, SubscriptionEvent } from "../../models/billing.models";
@@ -193,12 +201,29 @@ describe("cupo de IA", () => {
     const status = (await admin.get("/api/v1/ai/status").expect(200)).body;
     expect(status.configured).toBe(false);
     expect(status.quota).toEqual({ used: 2, limit: 2 });
+    expect(status.unavailableReason).toBe("quota_exhausted");
   });
 
-  it("Básico no incluye IA", async () => {
+  it("Básico no incluye IA, y /ai/status lo dice en vez de culpar a la clave", async () => {
     setAiProvider(stub);
     await onPlan("basic");
     expect(await consumeAiAction()).toBe(false);
+    const admin = await loginAs(fixture.users.admin.email);
+    expect((await admin.get("/api/v1/ai/status").expect(200)).body).toMatchObject({
+      configured: false,
+      unavailableReason: "not_in_plan",
+    });
+
+    // Aunque el servidor tampoco tenga clave, para la empresa el motivo es el plan.
+    setAiProvider({ ...stub, configured: false });
+    expect((await admin.get("/api/v1/ai/status").expect(200)).body.unavailableReason).toBe("not_in_plan");
+  });
+
+  it("con IA en el plan y sin clave en el servidor, el motivo es la clave", async () => {
+    setAiProvider({ ...stub, configured: false });
+    await onPlan("pro");
+    const admin = await loginAs(fixture.users.admin.email);
+    expect((await admin.get("/api/v1/ai/status").expect(200)).body.unavailableReason).toBe("no_key");
   });
 });
 
@@ -225,7 +250,7 @@ describe("Plan y facturación", () => {
     const body = (await admin.get("/api/v1/billing").expect(200)).body;
 
     expect(body.entitlements.planCode).toBe("basic");
-    expect(body.subscription).toMatchObject({ planCode: "basic", status: "active", seats: 1 });
+    expect(body.subscription).toMatchObject({ planCode: "basic", status: "active" });
     expect(body.plans.map((p: { code: string }) => p.code)).toEqual(["basic", "pro", "enterprise"]);
     expect(body.usage.find((row: { key: string }) => row.key === "agents")).toMatchObject({ used: 7, limit: 5 });
     expect(body.billingMode).toBe("simulated");
@@ -247,7 +272,8 @@ describe("Plan y facturación", () => {
     expect(await Subscription.countDocuments()).toBe(1);
     const events = await SubscriptionEvent.find().sort({ at: 1 }).lean();
     expect(events.map((e) => e.type)).toEqual(["created", "upgraded"]);
-    expect(events[1]!.mrrAfter).toBe(9000);
+    // Precio fijo por plan: el del Profesional, tenga los técnicos que tenga.
+    expect(events[1]!.mrrAfter).toBe(priceFor(PLAN_CATALOG.find((plan) => plan.code === "pro")!, "month"));
   });
 });
 

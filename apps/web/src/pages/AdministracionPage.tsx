@@ -9,6 +9,7 @@ import {
   roleLabelOf,
   type AccessLink,
   type AdminArea,
+  type AiStatus,
   type AdminUser,
   type Area,
   type Role,
@@ -1366,7 +1367,7 @@ function ConfiguracionTab() {
   });
 
   // Mientras no responda el servidor no se avisa ni se bloquea nada.
-  const aiMissingKey = aiStatus !== undefined && !aiStatus.configured;
+  const aiUnavailable = aiStatus !== undefined && !aiStatus.configured;
 
   const [draft, setDraft] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1690,24 +1691,20 @@ function ConfiguracionTab() {
           <p className="mb-1 text-xs text-[var(--content-ink-dim)]">
             Apagarlas no rompe nada: el ticket se crea igual, con el área elegida a mano, y los equipos y las órdenes muestran sus números sin la tarjeta de IA.
           </p>
-          {aiMissingKey && (
-            <p role="alert" className="rounded-lg bg-[var(--content-bg)] px-3 py-2 text-xs text-red">
-              No se detectó GEMINI_API_KEY en el servidor. Agrégala al .env del backend y reinicia para poder activar estas funciones.
-            </p>
-          )}
+          {aiUnavailable && <AiUnavailableNote status={aiStatus} />}
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {AI_FEATURES.map((key) => (
               <div
                 key={key}
                 className={`flex items-center justify-between gap-3 rounded-lg bg-[var(--content-bg)] px-3 py-2.5 text-sm text-[var(--content-ink)] ${
-                  aiMissingKey ? "opacity-60" : ""
+                  aiUnavailable ? "opacity-60" : ""
                 }`}
               >
                 <span id={`ia-${key}`}>{AI_LABEL[key]}</span>
                 <Switch
                   labelledBy={`ia-${key}`}
-                  disabled={aiMissingKey}
-                  checked={!aiMissingKey && draft.aiEnabled[key]}
+                  disabled={aiUnavailable}
+                  checked={!aiUnavailable && draft.aiEnabled[key]}
                   onChange={(checked) => patch({ aiEnabled: { ...draft.aiEnabled, [key]: checked } })}
                 />
               </div>
@@ -1927,6 +1924,47 @@ function AreaSelect({
       )}
       {!error && note && <p className="mt-1.5 text-xs text-amber">{note}</p>}
     </div>
+  );
+}
+
+/**
+ * Por qué no se pueden encender las funciones de IA. Un plan sin IA no es un
+ * error de instalación: lleva a mejorar el plan, no a buscar una clave.
+ */
+function AiUnavailableNote({ status }: { status: AiStatus }) {
+  const reason = status.unavailableReason ?? "no_key";
+
+  if (reason === "not_in_plan") {
+    return (
+      <p className="flex items-start gap-1.5 rounded-lg bg-[var(--content-bg)] px-3 py-2 text-xs text-[var(--content-ink-dim)]">
+        <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          Tu plan no incluye funciones de inteligencia artificial.{" "}
+          <Link to={PLAN_PATH} className="font-medium text-accent-ink underline-offset-2 hover:underline">
+            Mejora tu plan
+          </Link>{" "}
+          para activarlas: el Profesional trae 500 acciones al mes.
+        </span>
+      </p>
+    );
+  }
+
+  if (reason === "quota_exhausted") {
+    return (
+      <p role="status" className="rounded-lg bg-[var(--content-bg)] px-3 py-2 text-xs text-amber">
+        Usaste las {status.quota?.limit ?? ""} acciones de IA de este mes. Vuelven a estar disponibles el día 1;{" "}
+        <Link to={PLAN_PATH} className="font-medium text-accent-ink underline-offset-2 hover:underline">
+          mejora tu plan
+        </Link>{" "}
+        si necesitas más.
+      </p>
+    );
+  }
+
+  return (
+    <p role="alert" className="rounded-lg bg-[var(--content-bg)] px-3 py-2 text-xs text-red">
+      No se detectó GEMINI_API_KEY en el servidor. Agrégala al .env del backend y reinicia para poder activar estas funciones.
+    </p>
   );
 }
 

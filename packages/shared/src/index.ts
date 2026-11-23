@@ -19,4 +19,6 @@ export * from "./maintenance";
 export * from "./demoRequest";
 export * from "./tenant";
 export * from "./billing";
+export * from "./payments";
+export * from "./payments";
 export * from "./access";

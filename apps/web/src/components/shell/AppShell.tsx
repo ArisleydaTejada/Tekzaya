@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Suspense, useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
+import { PAY_PATH, PLAN_PATH } from "../../auth/plan";
 import { Modal } from "../Modal";
 import { SidebarContent } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -138,6 +139,7 @@ export function AppShell() {
           </dl>
         </Modal>
         <main id="contenido" tabIndex={-1} className="flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8">
+          <BillingNotice />
           <PasswordExpiredNotice />
           <div key={pathname} className="page-enter">
             {/* Cada página baja su propio código la primera vez: mientras tanto, el
@@ -172,6 +174,57 @@ const SHORTCUTS: [string[], string][] = [
   [["Enter"], "Abrir la fila enfocada"],
   [["?"], "Ver esta lista"],
 ];
+
+const noticeDate = new Intl.DateTimeFormat("es", { day: "numeric", month: "long" });
+
+/**
+ * Plan SaaS F4 (§7.6): el aviso fijo del impago. Al administrador desde el primer
+ * día; a todos cuando la cuenta pasa a solo lectura. En Plan y facturación ya se
+ * ve el detalle, así que ahí no se repite.
+ */
+function BillingNotice() {
+  const { me } = useAuth();
+  const { pathname } = useLocation();
+  const state = me?.billing;
+
+  if (!me || !state || pathname === PLAN_PATH || pathname === PAY_PATH) return null;
+  const isAdmin = me.role === "admin";
+
+  const pay = isAdmin ? (
+    <Link to={PLAN_PATH} className="font-semibold text-accent-ink underline-offset-2 hover:underline">
+      Ir a Plan y facturación
+    </Link>
+  ) : null;
+
+  const daysLeft = state.trialEndsAt ? Math.ceil((Date.parse(state.trialEndsAt) - Date.parse(state.now)) / 86_400_000) : null;
+
+  let message: string | null = null;
+  let tone = "border-amber/40 bg-amber/10";
+
+  if (state.phase === "read_only") {
+    tone = "border-red/40 bg-red/10";
+    message = isAdmin
+      ? "Tu empresa está en solo lectura por un pago pendiente: nadie puede crear ni cambiar nada hasta que se pague."
+      : "Tu empresa está en solo lectura por un pago pendiente: puedes ver y exportar, pero no crear ni cambiar nada. Avísale a tu administrador.";
+  } else if (state.phase === "grace" && isAdmin) {
+    message = state.readOnlyAt
+      ? `Hay un pago pendiente. Desde el ${noticeDate.format(new Date(state.readOnlyAt))} la cuenta quedará en solo lectura.`
+      : "Hay un pago pendiente.";
+  } else if (state.phase === "suspended" && isAdmin) {
+    tone = "border-red/40 bg-red/10";
+    message = "El acceso de tu empresa está suspendido: solo los administradores entran.";
+  } else if (isAdmin && daysLeft !== null && daysLeft <= 3) {
+    message = `Tu prueba gratis termina el ${noticeDate.format(new Date(state.trialEndsAt!))}.`;
+  }
+
+  if (!message) return null;
+
+  return (
+    <p role="status" className={`mb-4 rounded-lg border px-4 py-2 text-sm text-[var(--content-ink)] ${tone}`}>
+      {message} {pay}
+    </p>
+  );
+}
 
 /** Plan SaaS F3: la contraseña pasó la caducidad que fijó la empresa. */
 function PasswordExpiredNotice() {

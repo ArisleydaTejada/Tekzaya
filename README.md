@@ -109,6 +109,22 @@ No hace falta configurar nada: `SMTP_URL` ya apunta a `smtp://localhost:1025`.
 
 Para probar el registro completo: abre <http://localhost:5173/registro>, crea una empresa, abre el correo en Mailpit y pulsa **Confirmar mi correo**. Se abre `http://<tu-empresa>.localhost:5173` con la sesión iniciada y el asistente de bienvenida.
 
+### Cobro simulado
+
+Tekzaya es un proyecto académico: **no hay pasarela real ni se mueve dinero**. En *Administración → Plan y facturación* se elige un plan y se paga en una página que solo acepta tarjetas de prueba (cualquier fecha futura y cualquier CVC de 3 dígitos):
+
+| Número | Resultado |
+|---|---|
+| `4242 4242 4242 4242` | Aprobada, y las renovaciones también |
+| `4000 0000 0000 0002` | Rechazada |
+| `4000 0000 0000 9995` | Fondos insuficientes |
+| `4000 0000 0000 0341` | Aprueba el primer pago y falla en la renovación |
+| `5555 5555 5555 4444` | Mastercard aprobada |
+
+Para enseñar una renovación o un impago sin esperar un mes, la misma pantalla tiene **Controles de la demostración** (fuera de producción, o con `BILLING_DEMO_CONTROLS=true`): ir a la próxima renovación, adelantar el reloj de facturación N días, terminar la prueba o forzar un pago fallido. Solo mueven la facturación de esa empresa, no el SLA.
+
+Con una base anterior a este cambio, corre una vez `npm run migrate:billing --workspace @tekzaya/api`: da la tarjeta 4242 a las suscripciones pagadas que no tienen ninguna, para que su primera renovación no falle.
+
 ### Inicio de sesión con Google
 
 Necesita un `GOOGLE_CLIENT_ID` de Google Cloud Console. Sin él, el botón responde con un aviso claro y el inicio de sesión por correo sigue funcionando.

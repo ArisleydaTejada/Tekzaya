@@ -13,6 +13,7 @@
     "perf": "tsx src/perf/perf.ts",
     "migrate:tenancy": "tsx src/migrations/001-tenancy.ts",
     "migrate:plans": "tsx src/migrations/002-plans.ts",
+    "migrate:billing": "tsx src/migrations/003-billing.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
   },

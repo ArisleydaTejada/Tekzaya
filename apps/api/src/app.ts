@@ -3,6 +3,7 @@ import cors from "cors";
 import express from "express";
 import { env } from "./config/env";
 import { requireAuth } from "./middleware/auth";
+import { billingGate } from "./modules/billing/gate";
 import { errorHandler, notFound } from "./middleware/errors";
 import adminAreasRoutes from "./modules/admin/areas.admin.routes";
 import aiRoutes from "./modules/ai/ai.routes";
@@ -55,29 +56,32 @@ export function createApp() {
   app.use("/api/v1", brandingRouter);
 
   // Todo lo que va debajo exige sesión; la autorización fina la aplica cada ruta.
-  app.use("/api/v1", requireAuth, meRoutes);
-  app.use("/api/v1", requireAuth, avatarRoutes);
-  app.use("/api/v1", requireAuth, areasRoutes);
-  app.use("/api/v1", requireAuth, ticketsRoutes);
-  app.use("/api/v1", requireAuth, ticketActionsRoutes);
-  app.use("/api/v1", requireAuth, statsRoutes);
-  app.use("/api/v1", requireAuth, notificationsRoutes);
-  app.use("/api/v1", requireAuth, reportsRoutes);
-  app.use("/api/v1", requireAuth, settingsRoutes);
-  app.use("/api/v1", requireAuth, adminUsersRoutes);
-  app.use("/api/v1", requireAuth, adminAreasRoutes);
-  app.use("/api/v1", requireAuth, aiRoutes);
-  app.use("/api/v1", requireAuth, attachmentsRoutes);
+  // Con un pago pendiente, `billingGate` deja la cuenta en solo lectura o
+  // suspendida según el día (plan SaaS §7.6).
+  const authed = [requireAuth, billingGate];
+  app.use("/api/v1", ...authed, meRoutes);
+  app.use("/api/v1", ...authed, avatarRoutes);
+  app.use("/api/v1", ...authed, areasRoutes);
+  app.use("/api/v1", ...authed, ticketsRoutes);
+  app.use("/api/v1", ...authed, ticketActionsRoutes);
+  app.use("/api/v1", ...authed, statsRoutes);
+  app.use("/api/v1", ...authed, notificationsRoutes);
+  app.use("/api/v1", ...authed, reportsRoutes);
+  app.use("/api/v1", ...authed, settingsRoutes);
+  app.use("/api/v1", ...authed, adminUsersRoutes);
+  app.use("/api/v1", ...authed, adminAreasRoutes);
+  app.use("/api/v1", ...authed, aiRoutes);
+  app.use("/api/v1", ...authed, attachmentsRoutes);
   // Antes que `/assets/:id`, que si no leería "link-options" como un número.
-  app.use("/api/v1", requireAuth, ticketLinkRoutes);
-  app.use("/api/v1", requireAuth, assetsRoutes);
-  app.use("/api/v1", requireAuth, workOrdersRoutes);
-  app.use("/api/v1", requireAuth, sparePartsRoutes);
-  app.use("/api/v1", requireAuth, plansRoutes);
-  app.use("/api/v1", requireAuth, maintenanceRoutes);
-  app.use("/api/v1", requireAuth, billingRoutes);
-  app.use("/api/v1", requireAuth, accessRouter);
-  app.use("/api/v1", requireAuth, onboardingRoutes);
+  app.use("/api/v1", ...authed, ticketLinkRoutes);
+  app.use("/api/v1", ...authed, assetsRoutes);
+  app.use("/api/v1", ...authed, workOrdersRoutes);
+  app.use("/api/v1", ...authed, sparePartsRoutes);
+  app.use("/api/v1", ...authed, plansRoutes);
+  app.use("/api/v1", ...authed, maintenanceRoutes);
+  app.use("/api/v1", ...authed, billingRoutes);
+  app.use("/api/v1", ...authed, accessRouter);
+  app.use("/api/v1", ...authed, onboardingRoutes);
 
   app.use(notFound);
   app.use(errorHandler);

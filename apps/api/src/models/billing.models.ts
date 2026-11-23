@@ -1,5 +1,6 @@
 import {
   BILLING_INTERVALS,
+  INVOICE_STATUSES,
   PLAN_CODES,
   PLAN_FEATURES,
   SUBSCRIPTION_STATUSES,
@@ -16,7 +17,6 @@ import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 const limitsSchema = new Schema(
   {
-    minAgents: { type: Number, required: true, default: 0 },
     maxAgents: { type: Number, default: null },
     maxAreas: { type: Number, default: null },
     maxAssets: { type: Number, default: null },
@@ -65,8 +65,6 @@ const subscriptionSchema = new Schema(
   {
     planId: { type: Schema.Types.ObjectId, ref: "Plan", required: true },
     interval: { type: String, enum: BILLING_INTERVALS, default: "month" },
-    /** Técnicos contratados. */
-    seats: { type: Number, required: true, min: 0 },
     status: { type: String, enum: SUBSCRIPTION_STATUSES, required: true },
     currentPeriodStart: { type: Date },
     currentPeriodEnd: { type: Date },
@@ -78,6 +76,13 @@ const subscriptionSchema = new Schema(
       last4: { type: String },
       testCard: { type: String },
     },
+    /** Saldo a favor (centavos) que deja un cambio a menos; se descuenta en la renovación. */
+    creditCents: { type: Number, default: 0 },
+    /** Control de demostración (§7.7): la próxima renovación falla aunque la tarjeta sea buena. */
+    forceRenewalFailure: { type: Boolean, default: false },
+    /** Avisos por correo ya enviados en el ciclo actual (`trial_ending`, `read_only`…), para no repetirlos. */
+    notices: { type: [String], default: [] },
+    canceledAt: { type: Date },
   },
   { timestamps: true },
 );
@@ -93,11 +98,15 @@ export const SUBSCRIPTION_EVENT_TYPES = [
   "trial_started",
   "upgraded",
   "downgraded",
-  "seats_changed",
+  /** Mismo plan, de mensual a anual o al revés. */
+  "interval_changed",
   "renewed",
   "payment_failed",
   "canceled",
   "reactivated",
+  // F4: cobro simulado.
+  "trial_ended",
+  "suspended",
 ] as const;
 
 /** Historial que solo crece; de él salen el MRR y el abandono de la consola (F5). */
@@ -128,3 +137,36 @@ usageCounterSchema.plugin(tenantPlugin);
 usageCounterSchema.index({ tenantId: 1, period: 1 }, { unique: true });
 
 export const UsageCounter = model("UsageCounter", usageCounterSchema, "usage_counters");
+
+/**
+ * Factura de demostración (plan SaaS §7.5): `FAC-0001`, con su propia secuencia
+ * por empresa. No tiene validez fiscal y el PDF lo dice.
+ */
+const invoiceSchema = new Schema({
+  number: { type: Number, required: true },
+  status: { type: String, enum: INVOICE_STATUSES, required: true },
+  /** `initial` (alta o cambio de plan) o `renewal`: la tarjeta 0341 solo falla en las renovaciones. */
+  kind: { type: String, enum: ["initial", "renewal", "change"], required: true },
+  lines: [{ _id: false, description: { type: String, required: true }, amount: { type: Number, required: true } }],
+  subtotal: { type: Number, required: true },
+  total: { type: Number, required: true },
+  currency: { type: String, default: "USD" },
+  /** Fecha del reloj de facturación de la empresa. */
+  issuedAt: { type: Date, required: true },
+  paidAt: { type: Date },
+  periodStart: { type: Date },
+  periodEnd: { type: Date },
+  card: { brand: { type: String }, last4: { type: String } },
+  /** Saldo a favor que descuenta: se gasta cuando la factura se paga, no antes. */
+  creditApplied: { type: Number, default: 0 },
+  chargeId: { type: String },
+  failureReason: { type: String },
+  /** Pagada a mano desde los controles de la demostración ("como si pagara por transferencia"). */
+  markedPaidManually: { type: Boolean, default: false },
+});
+invoiceSchema.plugin(tenantPlugin);
+invoiceSchema.index({ tenantId: 1, number: 1 }, { unique: true });
+invoiceSchema.index({ tenantId: 1, issuedAt: -1 });
+
+export const Invoice = model("Invoice", invoiceSchema, "invoices");
+export type InvoiceDoc = InferSchemaType<typeof invoiceSchema> & { _id: Types.ObjectId };

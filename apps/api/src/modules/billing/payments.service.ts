@@ -1,0 +1,697 @@
+import {
+  billingPhase,
+  DAY_MS,
+  DOWNGRADE_GRACE_DAYS,
+  downgradeConflicts,
+  findTestCard,
+  formatInvoiceNumber,
+  formatUsd,
+  PAST_DUE_GRACE_DAYS,
+  PAST_DUE_SUSPEND_DAYS,
+  PAYMENT_DECLINED,
+  PLAN_CODES,
+  priceFor,
+  type BillingAccount,
+  type BillingInterval,
+  type BillingQuote,
+  type CardInput,
+  type CheckoutInput,
+  type InvoiceLine,
+  type InvoiceView,
+  type PlanDefinition,
+  type PlanLimits,
+  type QuoteInput,
+  type TestCardBehavior,
+} from "@tekzaya/shared";
+import type { Types } from "mongoose";
+import { env, isProduction } from "../../config/env";
+import { AppError } from "../../middleware/errors";
+import {
+  Invoice,
+  Plan,
+  Subscription,
+  SubscriptionEvent,
+  type InvoiceDoc,
+} from "../../models/billing.models";
+import { nextNumber } from "../../models/counter.model";
+import { Tenant, type TenantDoc } from "../../models/tenant.model";
+import { requireTenantId } from "../../tenancy/context";
+import { invalidateTenantCache } from "../../tenancy/resolveTenant";
+import { currentEntitlements } from "./entitlements";
+import { addInterval, billingNow, billingStateOf } from "./clock";
+import { billingGateway, type ChargeKind, type GatewayCard } from "./gateway";
+import { notifyBillingAdmins } from "./billingMail";
+import { currentSubscription, monthlyRevenue } from "./subscription.service";
+import { usageSummary } from "./usage";
+
+export { addInterval, billingNow, billingStateOf };
+
+/**
+ * Cobro simulado (plan SaaS F4, §7.4): elegir plan y pagar, prorrateo al cambiar,
+ * facturas de demostración, renovaciones, impago y baja. La pasarela decide según
+ * la tarjeta de prueba; todo lo demás es lo que haría el webhook de una real.
+ */
+
+/** Los controles de demostración se ven fuera de producción, o si se piden a propósito. */
+export function demoControlsEnabled(): boolean {
+  return env.BILLING_DEMO_CONTROLS ?? !isProduction;
+}
+
+// ── Vistas ────────────────────────────────────────────────────
+
+export function parseInvoiceNumber(value: string): number | null {
+  const match = /^(?:FAC-)?0*(\d{1,9})$/i.exec(value.trim());
+  return match ? Number(match[1]) : null;
+}
+
+export function toInvoiceView(invoice: InvoiceDoc): InvoiceView {
+  return {
+    number: formatInvoiceNumber(invoice.number),
+    status: invoice.status,
+    issuedAt: invoice.issuedAt.toISOString(),
+    paidAt: invoice.paidAt?.toISOString() ?? null,
+    periodStart: invoice.periodStart?.toISOString() ?? null,
+    periodEnd: invoice.periodEnd?.toISOString() ?? null,
+    lines: invoice.lines.map(({ description, amount }) => ({ description, amount })),
+    total: invoice.total,
+    currency: "USD",
+    card: invoice.card?.last4 ? { brand: invoice.card.brand ?? "", last4: invoice.card.last4 } : null,
+    failureReason: invoice.failureReason ?? null,
+  };
+}
+
+async function loadTenant(): Promise<TenantDoc> {
+  const tenant = await Tenant.findById(requireTenantId("Facturación")).lean<TenantDoc>();
+  if (!tenant) throw new AppError(404, "tenant_not_found", "Esta empresa no existe en Tekzaya");
+  return tenant;
+}
+
+export async function accountView(): Promise<BillingAccount> {
+  const tenant = await loadTenant();
+  const [view, sub, invoices] = await Promise.all([
+    currentSubscription(),
+    Subscription.findOne({}).select("paymentMethod creditCents").lean(),
+    Invoice.find({}).sort({ number: -1 }).limit(36).lean<InvoiceDoc[]>(),
+  ]);
+  const graceUntil = tenant.downgradeGrace?.until;
+  return {
+    subscription: view
+      ? {
+          ...view,
+          paymentMethod: sub?.paymentMethod?.last4
+            ? { brand: sub.paymentMethod.brand ?? "", last4: sub.paymentMethod.last4 }
+            : null,
+          creditCents: sub?.creditCents ?? 0,
+        }
+      : null,
+    invoices: invoices.map(toInvoiceView),
+    state: billingStateOf(tenant),
+    downgradeGraceUntil: graceUntil && graceUntil > billingNow(tenant) ? graceUntil.toISOString() : null,
+    demoControls: demoControlsEnabled(),
+  };
+}
+
+/** Un plan del catálogo tal como lo lee la base. */
+type PlanDoc = PlanDefinition & { _id: Types.ObjectId };
+
+// ── Cotización con prorrateo ──────────────────────────────────
+
+const dayFormat = (timeZone: string) =>
+  new Intl.DateTimeFormat("es", { day: "numeric", month: "short", year: "numeric", timeZone });
+
+function describePlan(plan: Pick<PlanDoc, "name">, interval: BillingInterval): string {
+  return `Plan ${plan.name} · ${interval === "year" ? "anual" : "mensual"}`;
+}
+
+type SubDoc = NonNullable<Awaited<ReturnType<typeof loadSubscription>>>;
+
+function loadSubscription() {
+  return Subscription.findOne({});
+}
+
+interface Computed {
+  quote: BillingQuote;
+  plan: PlanDoc;
+  lines: InvoiceLine[];
+  creditApplied: number;
+  periodStart: Date;
+  periodEnd: Date;
+  mrrBefore: number;
+  mrrAfter: number;
+  eventType: "created" | "upgraded" | "downgraded" | "interval_changed";
+  /** Límites del plan de antes, si al bajar sobra algo (§4.4). */
+  graceLimits: PlanLimits | null;
+}
+
+async function compute(input: QuoteInput, tenant: TenantDoc, sub: SubDoc | null, now: Date): Promise<Computed> {
+  const plan = await Plan.findOne({ code: input.planCode, isActive: true }).lean<PlanDoc>();
+  if (!plan) throw new AppError(404, "not_found", "Ese plan no está disponible");
+  if (!plan.prices.some((price) => price.interval === input.interval)) {
+    throw new AppError(422, "invalid_interval", `El plan ${plan.name} no tiene facturación ${input.interval === "year" ? "anual" : "mensual"}`);
+  }
+
+  const fmt = dayFormat(tenant.timezone);
+  const newTotal = priceFor(plan, input.interval);
+  const mrrAfter = monthlyRevenue(plan, input.interval);
+  const lines: InvoiceLine[] = [];
+  let periodStart = now;
+  let periodEnd = addInterval(now, input.interval);
+  let kind: BillingQuote["kind"] = "new";
+  let mrrBefore = 0;
+  let eventType: Computed["eventType"] = "created";
+
+  const current = sub?.status === "active" ? await Plan.findById(sub.planId).lean<PlanDoc>() : null;
+  if (sub && current && sub.currentPeriodStart && sub.currentPeriodEnd) {
+    const interval = (sub.interval ?? "month") as BillingInterval;
+    if (current.code === plan.code && interval === input.interval) {
+      throw new AppError(409, "same_plan", "Ya tienes ese plan");
+    }
+    kind = "change";
+    mrrBefore = monthlyRevenue(current, interval);
+    const span = sub.currentPeriodEnd.getTime() - sub.currentPeriodStart.getTime();
+    const ratio = span > 0 ? Math.min(1, Math.max(0, (sub.currentPeriodEnd.getTime() - now.getTime()) / span)) : 0;
+    const unused = Math.round(priceFor(current, interval) * ratio);
+
+    if (interval === input.interval) {
+      // Mismo período: se paga la diferencia de los días que faltan.
+      periodStart = sub.currentPeriodStart;
+      periodEnd = sub.currentPeriodEnd;
+      lines.push({
+        description: `${describePlan(plan, input.interval)} · del ${fmt.format(now)} al ${fmt.format(periodEnd)} (prorrateo)`,
+        amount: Math.round(newTotal * ratio),
+      });
+    } else {
+      // Cambiar de mensual a anual (o al revés) abre un período nuevo desde hoy.
+      lines.push({
+        description: `${describePlan(plan, input.interval)} · del ${fmt.format(periodStart)} al ${fmt.format(periodEnd)}`,
+        amount: newTotal,
+      });
+    }
+    if (unused > 0) {
+      lines.push({ description: `Crédito por los días no usados de ${describePlan(current, interval)}`, amount: -unused });
+    }
+    eventType =
+      current.code === plan.code
+        ? "interval_changed"
+        : PLAN_CODES.indexOf(plan.code) > PLAN_CODES.indexOf(current.code)
+          ? "upgraded"
+          : "downgraded";
+  } else {
+    lines.push({
+      description: `${describePlan(plan, input.interval)} · del ${fmt.format(periodStart)} al ${fmt.format(periodEnd)}`,
+      amount: newTotal,
+    });
+  }
+
+  const credit = sub?.creditCents ?? 0;
+  const subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
+  const creditApplied = subtotal > 0 ? Math.min(credit, subtotal) : 0;
+  if (creditApplied > 0) lines.push({ description: "Saldo a favor aplicado", amount: -creditApplied });
+  const net = subtotal - creditApplied;
+
+  // Bajar con cosas de sobra: se avisa antes y se dan 14 días (§4.4).
+  const ent = await currentEntitlements();
+  const { overLimits } = downgradeConflicts(await usageSummary(ent), plan, ent);
+  const graceLimits = overLimits.length && ent.planCode ? ent.limits : null;
+
+  return {
+    quote: {
+      kind,
+      lines,
+      total: Math.max(0, net),
+      creditAfter: credit - creditApplied + Math.max(0, -net),
+      periodStart: periodStart.toISOString(),
+      periodEnd: periodEnd.toISOString(),
+      downgradeGraceDays: overLimits.length ? DOWNGRADE_GRACE_DAYS : null,
+    },
+    plan,
+    lines,
+    creditApplied,
+    periodStart,
+    periodEnd,
+    mrrBefore,
+    mrrAfter,
+    eventType,
+    graceLimits,
+  };
+}
+
+export async function quote(input: QuoteInput): Promise<BillingQuote> {
+  const tenant = await loadTenant();
+  const sub = await loadSubscription();
+  return (await compute(input, tenant, sub, billingNow(tenant))).quote;
+}
+
+// ── Pagar ─────────────────────────────────────────────────────
+
+interface ResolvedCard {
+  gateway: GatewayCard;
+  saved: { brand: string; last4: string; testCard: TestCardBehavior };
+}
+
+/**
+ * La tarjeta del formulario, o la guardada si no se escribe ninguna. Un número
+ * que no es de prueba no llega nunca a la pasarela (§7.3): lo frena aquí.
+ */
+function resolveCard(card: CardInput | undefined, sub: SubDoc | null): ResolvedCard {
+  if (card) {
+    const test = findTestCard(card.number);
+    if (!test) throw new AppError(422, "not_a_test_card", "Usa una tarjeta de prueba");
+    const saved = { brand: test.brand, last4: test.number.slice(-4), testCard: test.behavior };
+    return { gateway: { brand: saved.brand, last4: saved.last4, behavior: saved.testCard }, saved };
+  }
+  const pm = sub?.paymentMethod;
+  if (!pm?.last4 || !pm.testCard) throw new AppError(422, "card_required", "Agrega una tarjeta de prueba para pagar");
+  const saved = { brand: pm.brand ?? "visa", last4: pm.last4, testCard: pm.testCard as TestCardBehavior };
+  return { gateway: { brand: saved.brand, last4: saved.last4, behavior: saved.testCard }, saved };
+}
+
+async function charge(
+  tenantId: Types.ObjectId,
+  amount: number,
+  card: GatewayCard,
+  kind: ChargeKind,
+  description: string,
+  forceFailure = false,
+) {
+  if (amount <= 0) return { ok: true as const, chargeId: undefined };
+  return billingGateway().charge({ tenantId: String(tenantId), amount, currency: "USD", card, kind, description, forceFailure });
+}
+
+type NewInvoice = Omit<Partial<InvoiceDoc>, "number" | "lines" | "kind" | "status"> & {
+  kind: ChargeKind;
+  status: InvoiceDoc["status"];
+  lines: InvoiceLine[];
+};
+
+async function createInvoice(data: NewInvoice): Promise<InvoiceDoc> {
+  const number = await nextNumber("invoice");
+  const lines = data.lines ?? [];
+  const subtotal = lines.filter((line) => line.amount > 0).reduce((sum, line) => sum + line.amount, 0);
+  const created = await Invoice.create({ ...data, number, subtotal });
+  return created.toObject() as InvoiceDoc;
+}
+
+/**
+ * Elegir plan y pagar (§7.4, pasos 1 a 4): alta tras la prueba, cambio de plan,
+ * de intervalo o de técnicos. Si la pasarela rechaza, no cambia nada.
+ */
+export async function checkout(input: CheckoutInput): Promise<InvoiceView> {
+  const tenant = await loadTenant();
+  const sub = await loadSubscription();
+  const now = billingNow(tenant);
+
+  if (await Invoice.exists({ status: "failed" })) {
+    throw new AppError(409, "invoice_pending", "Primero paga la factura pendiente");
+  }
+  if (sub?.cancelAtPeriodEnd) {
+    throw new AppError(409, "cancel_pending", "Tu suscripción termina al final del período: reactívala antes de cambiarla");
+  }
+
+  const computed = await compute(input, tenant, sub, now);
+  const card = resolveCard(input.card, sub);
+  const kind: ChargeKind = computed.quote.kind === "new" ? "initial" : "change";
+  const result = await charge(tenant._id, computed.quote.total, card.gateway, kind, describePlan(computed.plan, input.interval));
+  if (!result.ok) throw new AppError(402, PAYMENT_DECLINED, result.reason);
+
+  const invoice = await createInvoice({
+    status: "paid",
+    kind,
+    lines: computed.lines,
+    total: computed.quote.total,
+    creditApplied: computed.creditApplied,
+    issuedAt: now,
+    paidAt: now,
+    periodStart: computed.periodStart,
+    periodEnd: computed.periodEnd,
+    card: { brand: card.saved.brand, last4: card.saved.last4 },
+    ...(result.chargeId ? { chargeId: result.chargeId } : {}),
+  });
+
+  const fromTrial = sub?.status === "trialing" || tenant.status === "trialing";
+  await Subscription.updateOne(
+    {},
+    {
+      $set: {
+        planId: computed.plan._id,
+        interval: input.interval,
+        status: "active",
+        currentPeriodStart: computed.periodStart,
+        currentPeriodEnd: computed.periodEnd,
+        cancelAtPeriodEnd: false,
+        paymentMethod: card.saved,
+        creditCents: computed.quote.creditAfter,
+        notices: [],
+      },
+      $unset: { trialEndsAt: 1, canceledAt: 1, seats: 1 },
+    },
+    { upsert: true },
+  );
+  await SubscriptionEvent.create({
+    type: computed.eventType,
+    mrrBefore: computed.mrrBefore,
+    mrrAfter: computed.mrrAfter,
+    at: now,
+    meta: {
+      planCode: computed.plan.code,
+      interval: input.interval,
+      invoice: formatInvoiceNumber(invoice.number),
+      ...(fromTrial ? { fromTrial: true } : {}),
+    },
+  });
+  if (computed.quote.kind === "change") {
+    await billingGateway().changePlan({ tenantId: String(tenant._id), planCode: computed.plan.code, interval: input.interval });
+  }
+
+  await Tenant.updateOne(
+    { _id: tenant._id },
+    {
+      $set: {
+        status: "active",
+        planId: computed.plan._id,
+        ...(computed.graceLimits
+          ? { downgradeGrace: { until: new Date(now.getTime() + DOWNGRADE_GRACE_DAYS * DAY_MS), limits: computed.graceLimits } }
+          : {}),
+      },
+      $unset: { pastDueSince: 1, trialEndsAt: 1, ...(computed.graceLimits ? {} : { downgradeGrace: 1 }) },
+    },
+  );
+  invalidateTenantCache();
+  return toInvoiceView(invoice);
+}
+
+async function findInvoice(numberText: string) {
+  const number = parseInvoiceNumber(numberText);
+  const invoice = number === null ? null : await Invoice.findOne({ number });
+  if (!invoice) throw new AppError(404, "not_found", "Esa factura no existe");
+  return invoice;
+}
+
+/** Una factura fallida que se paga: la empresa vuelve a `active` (§7.6). */
+async function settleInvoice(
+  invoice: Awaited<ReturnType<typeof findInvoice>>,
+  paid: { at: Date; card?: ResolvedCard["saved"]; chargeId?: string; manual?: boolean },
+): Promise<void> {
+  invoice.set({
+    status: "paid",
+    paidAt: paid.at,
+    failureReason: undefined,
+    ...(paid.card ? { card: { brand: paid.card.brand, last4: paid.card.last4 } } : {}),
+    ...(paid.chargeId ? { chargeId: paid.chargeId } : {}),
+    ...(paid.manual ? { markedPaidManually: true } : {}),
+  });
+  await invoice.save();
+
+  const sub = await loadSubscription();
+  if (sub) {
+    const plan = await Plan.findById(sub.planId).lean<PlanDoc>();
+    sub.set({
+      status: "active",
+      notices: [],
+      creditCents: Math.max(0, (sub.creditCents ?? 0) - (invoice.creditApplied ?? 0)),
+      ...(paid.card ? { paymentMethod: paid.card } : {}),
+    });
+    await sub.save();
+    await SubscriptionEvent.create({
+      type: "reactivated",
+      mrrBefore: 0,
+      mrrAfter: plan ? monthlyRevenue(plan, (sub.interval ?? "month") as BillingInterval) : 0,
+      at: paid.at,
+      meta: { invoice: formatInvoiceNumber(invoice.number), ...(paid.manual ? { manual: true } : {}) },
+    });
+  }
+  await Tenant.updateOne({ _id: requireTenantId() }, { $set: { status: "active" }, $unset: { pastDueSince: 1 } });
+  invalidateTenantCache();
+  // Si el reloj ya pasó otra renovación mientras estaba impaga, se cobra ahora.
+  await runBillingCycle();
+}
+
+export async function payInvoice(numberText: string, card: CardInput | undefined): Promise<InvoiceView> {
+  const tenant = await loadTenant();
+  const invoice = await findInvoice(numberText);
+  if (invoice.status !== "failed") throw new AppError(409, "invoice_not_due", "Esta factura no tiene un pago pendiente");
+
+  const sub = await loadSubscription();
+  const resolved = resolveCard(card, sub);
+  // Pagar a mano una factura vencida no es una renovación automática.
+  const result = await charge(tenant._id, invoice.total, resolved.gateway, "initial", `Factura ${formatInvoiceNumber(invoice.number)}`);
+  if (!result.ok) throw new AppError(402, PAYMENT_DECLINED, result.reason);
+
+  await settleInvoice(invoice, { at: billingNow(tenant), card: resolved.saved, ...(result.chargeId ? { chargeId: result.chargeId } : {}) });
+  return toInvoiceView((await Invoice.findById(invoice._id).lean<InvoiceDoc>())!);
+}
+
+/** Control de demostración: "como si el cliente pagara por transferencia" (§7.7). */
+export async function markInvoicePaid(numberText: string): Promise<InvoiceView> {
+  const tenant = await loadTenant();
+  const invoice = await findInvoice(numberText);
+  if (invoice.status !== "failed") throw new AppError(409, "invoice_not_due", "Esta factura no tiene un pago pendiente");
+  await settleInvoice(invoice, { at: billingNow(tenant), manual: true });
+  return toInvoiceView((await Invoice.findById(invoice._id).lean<InvoiceDoc>())!);
+}
+
+/** La suscripción sigue activa hasta el final del período y luego pasa a `canceled` (§7.4, paso 6). */
+export async function cancelSubscription(): Promise<void> {
+  const sub = await loadSubscription();
+  if (sub?.status !== "active") throw new AppError(409, "not_active", "Solo se puede cancelar una suscripción pagada y al día");
+  if (sub.cancelAtPeriodEnd) return;
+  sub.cancelAtPeriodEnd = true;
+  await sub.save();
+  await billingGateway().cancel({ tenantId: String(requireTenantId()) });
+}
+
+export async function resumeSubscription(): Promise<void> {
+  const sub = await loadSubscription();
+  if (sub?.status !== "active" || !sub.cancelAtPeriodEnd) {
+    throw new AppError(409, "not_canceling", "La suscripción no tiene una cancelación pendiente");
+  }
+  sub.cancelAtPeriodEnd = false;
+  await sub.save();
+}
+
+// ── Ciclo diario: renovaciones, impagos y bajas (§7.4 paso 5 y §7.6) ──
+
+/**
+ * Lo que `billing.job.ts` hace con la empresa del contexto. Idempotente: con el
+ * reloj adelantado varios períodos, renueva cada uno; pasada dos veces, la
+ * segunda no hace nada.
+ */
+export async function runBillingCycle(): Promise<string> {
+  const tenant = await loadTenant();
+  const sub = await loadSubscription();
+  if (!sub) return "sin suscripción";
+  const now = billingNow(tenant);
+  const done: string[] = [];
+  const tenantSet: Record<string, unknown> = {};
+  const tenantUnset: Record<string, 1> = {};
+  let status = tenant.status ?? "active";
+  let pastDueSince = tenant.pastDueSince ?? null;
+  const notices = new Set(sub.notices ?? []);
+  const fmt = dayFormat(tenant.timezone);
+  const plan = await Plan.findById(sub.planId).lean<PlanDoc>();
+  const interval = (sub.interval ?? "month") as BillingInterval;
+  const mrr = plan ? monthlyRevenue(plan, interval) : 0;
+
+  // Fin de la prueba sin pagar: entra al mismo período de gracia que un impago.
+  if (sub.status === "trialing" && sub.trialEndsAt) {
+    const left = sub.trialEndsAt.getTime() - now.getTime();
+    if (left <= 0) {
+      sub.status = "past_due";
+      status = "past_due";
+      pastDueSince = sub.trialEndsAt;
+      tenantSet.status = status;
+      tenantSet.pastDueSince = pastDueSince;
+      notices.clear();
+      await SubscriptionEvent.create({ type: "trial_ended", mrrBefore: 0, mrrAfter: 0, at: sub.trialEndsAt, meta: { planCode: plan?.code } });
+      await notifyBillingAdmins(tenant, {
+        subject: "Terminó tu prueba de Tekzaya",
+        title: "Tu prueba gratis terminó",
+        paragraphs: [
+          `Los 14 días de prueba de ${tenant.name} terminaron. Elige un plan para seguir usando Tekzaya.`,
+          `Hasta el ${fmt.format(new Date(sub.trialEndsAt.getTime() + PAST_DUE_GRACE_DAYS * DAY_MS))} todo sigue igual; después la cuenta queda en solo lectura.`,
+        ],
+        action: "Elegir un plan",
+      });
+      done.push("prueba terminada");
+    } else if (left <= 3 * DAY_MS && !notices.has("trial_ending")) {
+      notices.add("trial_ending");
+      await notifyBillingAdmins(tenant, {
+        subject: "Tu prueba de Tekzaya termina pronto",
+        title: `Tu prueba termina el ${fmt.format(sub.trialEndsAt)}`,
+        paragraphs: ["Elige un plan antes de esa fecha para que tu equipo siga trabajando sin interrupciones."],
+        action: "Elegir un plan",
+      });
+      done.push("aviso de fin de prueba");
+    }
+  }
+
+  // Renovaciones vencidas. Con el reloj adelantado puede haber más de una.
+  for (let guard = 0; sub.status === "active" && sub.currentPeriodEnd && sub.currentPeriodEnd <= now && guard < 60; guard++) {
+    const periodStart = sub.currentPeriodEnd;
+    if (sub.cancelAtPeriodEnd) {
+      sub.status = "canceled";
+      sub.canceledAt = periodStart;
+      status = "canceled";
+      tenantSet.status = status;
+      tenantSet.canceledAt = periodStart;
+      notices.clear();
+      await SubscriptionEvent.create({ type: "canceled", mrrBefore: mrr, mrrAfter: 0, at: periodStart, meta: { planCode: plan?.code } });
+      await notifyBillingAdmins(tenant, {
+        subject: "Tu suscripción a Tekzaya terminó",
+        title: "Tu suscripción terminó",
+        paragraphs: [
+          `La suscripción de ${tenant.name} terminó el ${fmt.format(periodStart)}.`,
+          "Guardamos tus datos 90 días. Escríbenos si quieres volver antes de esa fecha.",
+        ],
+      });
+      done.push("cancelada");
+      break;
+    }
+
+    const periodEnd = addInterval(periodStart, interval);
+    const amount = plan ? priceFor(plan, interval) : 0;
+    const creditApplied = Math.min(sub.creditCents ?? 0, amount);
+    const lines: InvoiceLine[] = [
+      {
+        description: `${plan ? describePlan(plan, interval) : "Suscripción"} · del ${fmt.format(periodStart)} al ${fmt.format(periodEnd)}`,
+        amount,
+      },
+      ...(creditApplied > 0 ? [{ description: "Saldo a favor aplicado", amount: -creditApplied }] : []),
+    ];
+    const total = amount - creditApplied;
+    const pm = sub.paymentMethod;
+    const result = pm?.last4
+      ? await charge(
+          tenant._id,
+          total,
+          { brand: pm.brand ?? "visa", last4: pm.last4, behavior: (pm.testCard ?? "success") as TestCardBehavior },
+          "renewal",
+          "Renovación",
+          sub.forceRenewalFailure ?? false,
+        )
+      : ({ ok: false, reason: "No hay una tarjeta guardada" } as const);
+    sub.forceRenewalFailure = false;
+    sub.currentPeriodStart = periodStart;
+    sub.currentPeriodEnd = periodEnd;
+
+    const invoice = await createInvoice({
+      status: result.ok ? "paid" : "failed",
+      kind: "renewal",
+      lines,
+      total,
+      creditApplied,
+      issuedAt: periodStart,
+      periodStart,
+      periodEnd,
+      ...(pm?.last4 ? { card: { brand: pm.brand ?? "visa", last4: pm.last4 } } : {}),
+      ...(result.ok ? { paidAt: periodStart, ...(result.chargeId ? { chargeId: result.chargeId } : {}) } : { failureReason: result.reason }),
+    });
+
+    if (result.ok) {
+      sub.creditCents = (sub.creditCents ?? 0) - creditApplied;
+      await SubscriptionEvent.create({ type: "renewed", mrrBefore: mrr, mrrAfter: mrr, at: periodStart, meta: { invoice: formatInvoiceNumber(invoice.number) } });
+      done.push(`renovada (${formatInvoiceNumber(invoice.number)})`);
+      continue;
+    }
+
+    sub.status = "past_due";
+    status = "past_due";
+    pastDueSince = periodStart;
+    tenantSet.status = status;
+    tenantSet.pastDueSince = pastDueSince;
+    notices.clear();
+    await SubscriptionEvent.create({
+      type: "payment_failed",
+      mrrBefore: mrr,
+      mrrAfter: 0,
+      at: periodStart,
+      meta: { invoice: formatInvoiceNumber(invoice.number), reason: !result.ok ? result.reason : undefined },
+    });
+    await notifyBillingAdmins(tenant, {
+      subject: "No pudimos cobrar tu suscripción a Tekzaya",
+      title: "Tu pago no se pudo cobrar",
+      paragraphs: [
+        `La renovación de ${tenant.name} por ${formatUsd(total)} fue rechazada${!result.ok ? `: ${result.reason.toLowerCase()}` : ""}.`,
+        `Todo sigue funcionando hasta el ${fmt.format(new Date(periodStart.getTime() + PAST_DUE_GRACE_DAYS * DAY_MS))}. Después la cuenta queda en solo lectura y, el ${fmt.format(new Date(periodStart.getTime() + PAST_DUE_SUSPEND_DAYS * DAY_MS))}, suspendida.`,
+      ],
+      action: "Pagar ahora",
+    });
+    done.push(`pago fallido (${formatInvoiceNumber(invoice.number)})`);
+  }
+
+  // Tramos del impago (§7.6).
+  if ((status === "past_due" || status === "suspended") && pastDueSince) {
+    const phase = billingPhase(status, pastDueSince, now);
+    if (phase === "read_only" && !notices.has("read_only")) {
+      notices.add("read_only");
+      await notifyBillingAdmins(tenant, {
+        subject: "Tu cuenta de Tekzaya está en solo lectura",
+        title: "Tu cuenta está en solo lectura",
+        paragraphs: [
+          "Tu equipo puede ver y exportar, pero no crear ni cambiar nada hasta que se pague.",
+          `Si no se paga, el ${fmt.format(new Date(pastDueSince.getTime() + PAST_DUE_SUSPEND_DAYS * DAY_MS))} se suspende el acceso.`,
+        ],
+        action: "Pagar ahora",
+      });
+      done.push("solo lectura");
+    }
+    if (phase === "suspended" && status !== "suspended") {
+      status = "suspended";
+      tenantSet.status = status;
+      notices.add("suspended");
+      await SubscriptionEvent.create({ type: "suspended", mrrBefore: 0, mrrAfter: 0, at: now, meta: {} });
+      await notifyBillingAdmins(tenant, {
+        subject: "Suspendimos el acceso a Tekzaya",
+        title: "El acceso de tu empresa está suspendido",
+        paragraphs: ["Solo los administradores pueden entrar, a la pantalla de pago. Al pagar, todo vuelve a funcionar al momento."],
+        action: "Pagar ahora",
+      });
+      done.push("suspendida");
+    }
+  }
+
+  // Empresa cancelada: datos 90 días, avisos a los 60 y a los 85 (§7.6).
+  const canceledAt = (tenantSet.canceledAt as Date | undefined) ?? tenant.canceledAt;
+  if (status === "canceled" && canceledAt) {
+    const days = Math.floor((now.getTime() - canceledAt.getTime()) / DAY_MS);
+    const deleteOn = new Date(canceledAt.getTime() + 90 * DAY_MS);
+    for (const notice of [60, 85] as const) {
+      if (days >= notice && days < 90 && !notices.has(`deletion_${notice}`)) {
+        notices.add(`deletion_${notice}`);
+        await notifyBillingAdmins(tenant, {
+          subject: "Tus datos de Tekzaya se borrarán pronto",
+          title: `Tus datos se borrarán el ${fmt.format(deleteOn)}`,
+          paragraphs: [`La suscripción de ${tenant.name} está cancelada. Escríbenos antes de esa fecha si quieres volver o exportar tus datos.`],
+          inApp: false,
+        });
+        done.push(`aviso de borrado (${notice} días)`);
+      }
+    }
+    if (days >= 90 && !tenant.deletedAt) {
+      // Baja lógica: la empresa deja de existir para la app. El borrado físico de
+      // sus documentos y adjuntos es el job de §10, que aún no existe.
+      tenantSet.deletedAt = now;
+      done.push("datos vencidos: empresa dada de baja");
+    }
+  }
+
+  // Terminó el plazo para ajustarse tras bajar de plan (§4.4).
+  if (tenant.downgradeGrace?.until && tenant.downgradeGrace.until <= now) {
+    tenantUnset.downgradeGrace = 1;
+    await notifyBillingAdmins(tenant, {
+      subject: "Terminó el plazo para ajustarte a tu plan",
+      title: "Ya rigen los límites de tu plan nuevo",
+      paragraphs: ["Lo que ya tienes no se borra, pero no podrás crear más de lo que permite tu plan."],
+      action: "Ver mi plan",
+    });
+    done.push("fin del plazo tras bajar de plan");
+  }
+
+  sub.notices = [...notices];
+  await sub.save();
+  if (Object.keys(tenantSet).length || Object.keys(tenantUnset).length) {
+    await Tenant.updateOne({ _id: tenant._id }, { ...(Object.keys(tenantSet).length ? { $set: tenantSet } : {}), ...(Object.keys(tenantUnset).length ? { $unset: tenantUnset } : {}) });
+    invalidateTenantCache();
+  }
+  return done.length ? done.join(", ") : "sin cambios";
+}

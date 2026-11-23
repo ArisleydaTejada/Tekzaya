@@ -17,8 +17,8 @@ export function notificationLink(item: NotificationView): string | null {
 
   if (item.assetNumber) return `/activos/${formatAssetNumber(item.assetNumber)}`;
 
-  // Los avisos de límite del plan solo los recibe el administrador.
-  if (item.type === "plan_limit") return PLAN_PATH;
+  // Los avisos del plan y de la facturación solo los recibe el administrador.
+  if (item.type === "plan_limit" || item.type === "billing") return PLAN_PATH;
 
   return null;
 }

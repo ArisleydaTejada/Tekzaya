@@ -69,8 +69,10 @@ export async function tenantFromHeaders(headers: IncomingHttpHeaders): Promise<T
   const slug = slugFromHeaders(headers);
   const tenant = slug ? await findTenantBySlug(slug) : null;
   if (!tenant) throw new AppError(404, "tenant_not_found", "Esta empresa no existe en Tekzaya");
-  if (!isTenantOpen(tenant.status)) {
-    throw new AppError(403, "tenant_unavailable", "El acceso de esta empresa está suspendido");
+  // Suspendida por impago sí pasa: su administrador entra a pagar y el resto
+  // lo frena `billingGate` (plan SaaS §7.6). Cancelada, no.
+  if (!isTenantOpen(tenant.status) && tenant.status !== "suspended") {
+    throw new AppError(403, "tenant_unavailable", "El acceso de esta empresa no está disponible");
   }
   return tenant;
 }

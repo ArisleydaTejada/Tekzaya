@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   const pending = await Tenant.find({ planId: null, deletedAt: null }).select("slug").lean();
   for (const tenant of pending) {
     const agents = await runAsTenant(tenant._id, async () => await User.countDocuments(AGENT_FILTER));
-    await assignPlan(tenant._id, plan, { seats: agents });
+    await assignPlan(tenant._id, plan);
     console.log(`  ${tenant.slug}: plan ${plan}, ${agents} técnicos`);
   }
   const done = pending.length === 1 ? "1 empresa con plan" : `${pending.length} empresas con plan`;

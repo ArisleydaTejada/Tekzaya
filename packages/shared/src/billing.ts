@@ -3,7 +3,7 @@ import { z } from "zod";
 /**
  * Planes de suscripción (plan SaaS F2, §4). Todos incluyen Tickets y
  * Mantenimiento: lo que cambia entre planes son los límites y las funciones
- * avanzadas. Este archivo es la única fuente del catálogo: la API lo siembra, la
+ * avanzadas. El precio es fijo por plan; los técnicos son solo un límite. Este archivo es la única fuente del catálogo: la API lo siembra, la
  * web lo muestra y la landing lo leerá para la tabla de precios.
  */
 
@@ -15,7 +15,6 @@ export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 
 /** `null` = sin límite. */
 export const planLimits = z.object({
-  minAgents: z.number().int().min(0),
   maxAgents: z.number().int().min(0).nullable(),
   maxAreas: z.number().int().min(0).nullable(),
   maxAssets: z.number().int().min(0).nullable(),
@@ -52,7 +51,7 @@ export type PlanFeatures = z.infer<typeof planFeatures>;
 
 export const planPrice = z.object({
   interval: z.enum(BILLING_INTERVALS),
-  /** Centavos por técnico y período. */
+  /** Centavos por período, para toda la empresa: no depende de cuántos técnicos tenga. */
   amount: z.number().int().min(0),
   currency: z.literal("USD"),
 });
@@ -82,11 +81,10 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
     isActive: true,
     highlighted: false,
     prices: [
-      { interval: "month", amount: 1500, currency: "USD" },
-      { interval: "year", amount: 15000, currency: "USD" },
+      { interval: "month", amount: 2000, currency: "USD" },
+      { interval: "year", amount: 20000, currency: "USD" },
     ],
     limits: {
-      minAgents: 1,
       maxAgents: 5,
       maxAreas: 2,
       maxAssets: 100,
@@ -115,11 +113,10 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
     isActive: true,
     highlighted: true,
     prices: [
-      { interval: "month", amount: 3000, currency: "USD" },
-      { interval: "year", amount: 30000, currency: "USD" },
+      { interval: "month", amount: 6000, currency: "USD" },
+      { interval: "year", amount: 60000, currency: "USD" },
     ],
     limits: {
-      minAgents: 3,
       maxAgents: 50,
       maxAreas: null,
       maxAssets: 2000,
@@ -148,11 +145,10 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
     isActive: true,
     highlighted: false,
     prices: [
-      { interval: "month", amount: 5500, currency: "USD" },
-      { interval: "year", amount: 55000, currency: "USD" },
+      { interval: "month", amount: 12000, currency: "USD" },
+      { interval: "year", amount: 120000, currency: "USD" },
     ],
     limits: {
-      minAgents: 10,
       maxAgents: null,
       maxAreas: null,
       maxAssets: null,
@@ -213,7 +209,6 @@ export const UNLIMITED_ENTITLEMENTS: Entitlements = {
   planCode: null,
   planName: "Sin plan",
   limits: {
-    minAgents: 0,
     maxAgents: null,
     maxAreas: null,
     maxAssets: null,
@@ -334,7 +329,6 @@ export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
 export const subscriptionView = z.object({
   planCode: z.enum(PLAN_CODES),
   interval: z.enum(BILLING_INTERVALS),
-  seats: z.number().int(),
   status: z.enum(SUBSCRIPTION_STATUSES),
   currentPeriodEnd: z.string().nullable(),
   trialEndsAt: z.string().nullable(),
@@ -352,15 +346,9 @@ export const billingOverview = z.object({
 });
 export type BillingOverview = z.infer<typeof billingOverview>;
 
-/** Precio total del período, en centavos. */
-export function priceFor(
-  plan: Pick<PlanDefinition, "prices" | "limits">,
-  interval: BillingInterval,
-  seats: number,
-): number {
-  const price = plan.prices.find((p) => p.interval === interval);
-  if (!price) return 0;
-  return price.amount * Math.max(seats, plan.limits.minAgents);
+/** Precio del período para toda la empresa, en centavos. No depende de los técnicos. */
+export function priceFor(plan: Pick<PlanDefinition, "prices">, interval: BillingInterval): number {
+  return plan.prices.find((p) => p.interval === interval)?.amount ?? 0;
 }
 
 /** En español, 4 cifras no se agrupan por omisión ("2000"); en precios y límites se lee mejor "2.000". */

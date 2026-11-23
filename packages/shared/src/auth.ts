@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { entitlements } from "./billing";
+import { billingState } from "./payments";
 import { tenantSummary } from "./tenant";
 import { user } from "./user";
 
@@ -31,6 +32,8 @@ export const meResponse = user.extend({
   passwordExpired: z.boolean().optional(),
   /** Empresa recién registrada que aún no terminó el asistente (F3): al administrador se le abre. */
   onboardingPending: z.boolean().optional(),
+  /** Prueba, impago, solo lectura o suspensión (plan SaaS F4): los avisos fijos de la app. */
+  billing: billingState.optional(),
 });
 export type MeResponse = z.infer<typeof meResponse>;
 

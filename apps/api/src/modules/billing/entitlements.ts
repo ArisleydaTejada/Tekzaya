@@ -1,4 +1,10 @@
-import { resolveEntitlements, type Entitlements, type LimitsOverride, type PlanDefinition } from "@tekzaya/shared";
+import {
+  resolveEntitlements,
+  type Entitlements,
+  type LimitsOverride,
+  type PlanDefinition,
+  type PlanLimits,
+} from "@tekzaya/shared";
 import type { Types } from "mongoose";
 import { Plan } from "../../models/billing.models";
 import { Tenant } from "../../models/tenant.model";
@@ -31,10 +37,32 @@ async function loadPlan(planId: Types.ObjectId): Promise<PlanShape | null> {
 }
 
 export async function entitlementsOf(tenantId: Types.ObjectId | string): Promise<Entitlements> {
-  const tenant = await Tenant.findById(tenantId).select("planId limitsOverride").lean();
+  const tenant = await Tenant.findById(tenantId)
+    .select("planId limitsOverride downgradeGrace billingClockOffsetDays")
+    .lean();
   if (!tenant?.planId) return resolveEntitlements(null);
   const plan = await loadPlan(tenant.planId);
-  return resolveEntitlements(plan, (tenant.limitsOverride as LimitsOverride | undefined) ?? null);
+  const ent = resolveEntitlements(plan, (tenant.limitsOverride as LimitsOverride | undefined) ?? null);
+
+  // Tras bajar de plan con cosas de sobra, 14 días con los límites de antes (§4.4).
+  const grace = tenant.downgradeGrace;
+  const now = Date.now() + (tenant.billingClockOffsetDays ?? 0) * 86_400_000;
+  if (grace?.until && grace.until.getTime() > now && grace.limits) {
+    ent.limits = withGraceLimits(ent.limits, grace.limits as Partial<PlanLimits>);
+  }
+  return ent;
+}
+
+/** El más generoso de cada límite; `null` es "sin límite" y gana siempre. */
+function withGraceLimits(limits: PlanLimits, previous: Partial<PlanLimits>): PlanLimits {
+  const merged = { ...limits } as Record<string, number | null>;
+  for (const key of ["maxAgents", "maxAreas", "maxAssets", "maxPreventivePlans", "storageGb", "aiActionsPerMonth"] as const) {
+    const before = previous[key];
+    const now = merged[key];
+    if (before === undefined || now === null) continue;
+    merged[key] = before === null ? null : Math.max(before, now ?? 0);
+  }
+  return merged as unknown as PlanLimits;
 }
 
 export function currentEntitlements(): Promise<Entitlements> {

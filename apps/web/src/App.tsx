@@ -61,6 +61,8 @@ const MantenimientoPage = lazy(() => import("./pages/MantenimientoPage"));
 
 const ReportesPage = lazy(() => import("./pages/ReportesPage"));
 
+const PagarPage = lazy(() => import("./pages/PagarPage"));
+
 /** Mientras baja el armazón de la aplicación, el fondo del tema y nada más: dura un instante. */
 function AppLoading() {
   return <div role="status" aria-label="Cargando" className="min-h-dvh bg-[var(--content-bg)]" />;
@@ -146,6 +148,8 @@ export default function App() {
                       </Route>
                       <Route element={<RequireAdmin />}>
                         <Route path="/administracion/:tab" element={<AdministracionPage />} />
+                        {/* Plan SaaS F4: la página de pago simulado. */}
+                        <Route path="/facturacion/pagar" element={<PagarPage />} />
                       </Route>
                       <Route path="/reportes" element={<ReportesPage />} />
                     </Route>

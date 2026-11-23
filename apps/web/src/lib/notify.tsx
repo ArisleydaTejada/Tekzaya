@@ -77,6 +77,7 @@ const TYPE_ICON: Record<NotificationType, IconType> = {
   repeated_failures: WrenchIcon,
   demo_request: UserPlusIcon,
   plan_limit: CardIcon,
+  billing: CardIcon,
 };
 
 /**

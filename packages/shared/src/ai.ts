@@ -10,12 +10,21 @@ import { statsPeriod, statsScope } from "./stats";
 // apagar Gemini no rompa nada (spec §6.3).
 
 /** Qué funciones de IA puede ofrecer este servidor ahora mismo. */
+export const AI_UNAVAILABLE_REASONS = ["not_in_plan", "no_key", "quota_exhausted"] as const;
+export type AiUnavailableReason = (typeof AI_UNAVAILABLE_REASONS)[number];
+
 export const aiStatus = z.object({
   /** Hay clave configurada en el backend. Sin ella, todo lo demás da igual. */
   configured: z.boolean(),
   enabled: aiFeatures,
   /** Cupo del mes según el plan (plan SaaS F2); `limit: null` = sin tope. */
   quota: z.object({ used: z.number(), limit: z.number().nullable() }).optional(),
+  /**
+   * Por qué no hay IA cuando `configured` es `false`: el plan no la incluye, el
+   * servidor no tiene clave o se gastó el cupo del mes. Cada caso pide un aviso
+   * distinto en Configuración.
+   */
+  unavailableReason: z.enum(AI_UNAVAILABLE_REASONS).nullable().optional(),
 });
 export type AiStatus = z.infer<typeof aiStatus>;
 

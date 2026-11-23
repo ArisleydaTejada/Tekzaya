@@ -1,4 +1,5 @@
 import { initialsOf, type MeResponse } from "@tekzaya/shared";
+import { billingStateOf } from "../billing/clock";
 import { Area } from "../../models/area.model";
 import { Asset } from "../../models/maintenance.models";
 import { Tenant, type TenantDoc } from "../../models/tenant.model";
@@ -20,7 +21,9 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
   const [area, maintained, tenant, entitlements] = await Promise.all([
     Area.findById(user.areaId).lean(),
     Asset.exists({ areaId: user.areaId }),
-    Tenant.findById(tenantId).select("slug name auth onboarding").lean<TenantDoc>(),
+    Tenant.findById(tenantId)
+      .select("slug name auth onboarding status pastDueSince trialEndsAt billingClockOffsetDays")
+      .lean<TenantDoc>(),
     entitlementsOf(tenantId),
   ]);
 
@@ -37,6 +40,7 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
     ...(user.role === "admin" && tenant?.onboarding?.startedAt && !tenant.onboarding.completedAt
       ? { onboardingPending: true }
       : {}),
+    ...(tenant ? { billing: billingStateOf(tenant) } : {}),
     role: user.role ?? "employee",
     isAreaSupervisor: user.isAreaSupervisor ?? false,
     hasGlobalReadAccess: user.hasGlobalReadAccess ?? false,

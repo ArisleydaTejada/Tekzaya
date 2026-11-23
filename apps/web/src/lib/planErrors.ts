@@ -1,4 +1,4 @@
-import { FEATURE_NOT_IN_PLAN, LIMIT_REACHED, type MeResponse } from "@tekzaya/shared";
+import { BILLING_READ_ONLY, FEATURE_NOT_IN_PLAN, LIMIT_REACHED, type MeResponse } from "@tekzaya/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ApiRequestError } from "../api/client";
@@ -14,10 +14,24 @@ import { PLAN_PATH } from "../auth/plan";
 export function handlePlanError(error: Error, queryClient: QueryClient): void {
   if (!(error instanceof ApiRequestError)) return;
 
-  if (error.code !== LIMIT_REACHED && error.code !== FEATURE_NOT_IN_PLAN) return;
+  if (error.code !== LIMIT_REACHED && error.code !== FEATURE_NOT_IN_PLAN && error.code !== BILLING_READ_ONLY) return;
 
   const me = queryClient.getQueryData<MeResponse | null>(ME_QUERY_KEY);
   const isAdmin = me?.role === "admin";
+
+  // Plan SaaS F4: la cuenta está en solo lectura por un pago pendiente.
+  if (error.code === BILLING_READ_ONLY) {
+    toast(error.message, {
+      id: "billing-read-only",
+      ...(isAdmin
+        ? { action: { label: "Pagar", onClick: () => window.location.assign(PLAN_PATH) } }
+        : { description: "Avísale al administrador de tu empresa." }),
+    });
+    void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
+
+    return;
+  }
+
   toast(error.message, {
     id: "plan-limit",
     ...(isAdmin

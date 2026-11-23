@@ -30,7 +30,11 @@ export async function aiStatus(): Promise<AiStatus> {
   // Un plan sin IA o un cupo agotado se ven como "sin IA": la interfaz no
   // ofrece lo que la API va a contestar con `null` (plan SaaS §4.2).
   const withinQuota = quota.limit === null || quota.used < quota.limit;
-  return { configured: aiProvider().configured && withinQuota, enabled: settings.aiEnabled, quota };
+  // El plan va primero: a la empresa le importa que su plan no trae IA, no si la
+  // plataforma tiene clave.
+  const unavailableReason =
+    quota.limit === 0 ? "not_in_plan" : !aiProvider().configured ? "no_key" : !withinQuota ? "quota_exhausted" : null;
+  return { configured: unavailableReason === null, enabled: settings.aiEnabled, quota, unavailableReason };
 }
 
 /** ¿Está esta función encendida y hay con qué llamarla? */

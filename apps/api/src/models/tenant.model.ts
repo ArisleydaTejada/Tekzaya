@@ -52,6 +52,20 @@ const tenantSchema = new Schema(
       validate: { validator: isValidTimeZone, message: "Zona horaria desconocida" },
     },
     trialEndsAt: { type: Date },
+    /**
+     * Cobro simulado (F4, §7.6): desde cuándo hay un pago pendiente. Vive aquí y no
+     * solo en la suscripción porque cada petición lo mira para cortar las
+     * escrituras, y la empresa ya viene en caché.
+     */
+    pastDueSince: { type: Date },
+    canceledAt: { type: Date },
+    /** Control de demostración (§7.7): días que se adelanta el reloj de facturación. No toca el SLA. */
+    billingClockOffsetDays: { type: Number, default: 0 },
+    /** Tras bajar de plan con cosas de sobra: 14 días con los límites anteriores (§4.4). */
+    downgradeGrace: {
+      until: { type: Date },
+      limits: { type: Schema.Types.Mixed },
+    },
     deletedAt: { type: Date },
   },
   { timestamps: true },

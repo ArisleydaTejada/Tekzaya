@@ -27,6 +27,7 @@ import {
 } from "../access/access.service";
 import { consumeAccessToken, issueAccessLink, resolveAccessToken, sendAccessLinkMail } from "../admin/accessLinks.service";
 import { currentEntitlements } from "../billing/entitlements";
+import { assertCanSignIn } from "../billing/gate";
 import { buildMeResponse, LOCK_MINUTES, MAX_LOGIN_ATTEMPTS } from "./auth.service";
 import { isGoogleAvailable, verifyGoogleCredential } from "./google";
 import {
@@ -120,6 +121,7 @@ router.post("/auth/login", loginLimiter, validateBody(loginInput), accountLimite
   if (user.status !== "active") {
     throw new AppError(403, "account_disabled", "Tu cuenta no está habilitada");
   }
+  assertCanSignIn(tenant, user.role);
 
   user.failedLoginAttempts = 0;
   user.lockedUntil = undefined;
@@ -189,6 +191,8 @@ router.post("/auth/google", validateBody(googleLoginInput), async (req, res) => 
       "Tu cuenta no está habilitada. Contacta al administrador.",
     );
   }
+
+  assertCanSignIn(tenant, user.role);
 
   if (!user.googleId && identity?.sub) {
     user.googleId = identity.sub;

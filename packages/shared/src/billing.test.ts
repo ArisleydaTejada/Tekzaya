@@ -35,12 +35,15 @@ describe("entitlements", () => {
 });
 
 describe("precios", () => {
-  it("8 técnicos en Profesional anual = $2.400 (ejemplo del plan §4.2)", () => {
-    expect(priceFor(plan("pro"), "year", 8)).toBe(240_000);
+  it("precio fijo por plan; el anual lleva 2 meses gratis", () => {
+    for (const code of ["basic", "pro", "enterprise"] as const) {
+      expect(priceFor(plan(code), "year")).toBe(priceFor(plan(code), "month") * 10);
+    }
   });
 
-  it("se cobra al menos el mínimo de técnicos del plan", () => {
-    expect(priceFor(plan("pro"), "month", 1)).toBe(9_000);
+  it("cada plan cuesta más que el anterior", () => {
+    expect(priceFor(plan("basic"), "month")).toBeLessThan(priceFor(plan("pro"), "month"));
+    expect(priceFor(plan("pro"), "month")).toBeLessThan(priceFor(plan("enterprise"), "month"));
   });
 });
 
