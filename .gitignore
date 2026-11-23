@@ -35,4 +35,4 @@ Thumbs.db
 e2e/.auth/
 
 # Mailpit descargado localmente (ver README → Correo). No se versiona.
-apps/utlis/
+apps/utils/

@@ -106,12 +106,12 @@ Tekzaya envía correos para **verificar el registro de una empresa**, **invitar 
 **Mailpit no viene en el repositorio: cada quien lo descarga.**
 
 1. Entra a <https://github.com/axllent/mailpit/releases/latest> y, en *Assets*, descarga el de tu sistema. En Windows es `mailpit-windows-amd64.zip`.
-2. Descomprímelo en `apps/utlis/mailpit/`. Esa carpeta está en `.gitignore`, así que el ejecutable no se sube por error.
+2. Descomprímelo en `apps/utils/mailpit/`. La carpeta `apps/utils/` está en `.gitignore`, así que el ejecutable no se sube por error.
 3. Arráncalo en una terminal aparte y déjala abierta:
 
    ```powershell
-   .\apps\utlis\mailpit\mailpit.exe     # Windows (PowerShell)
-   ./apps/utlis/mailpit/mailpit         # macOS / Linux
+   .\apps\utils\mailpit\mailpit.exe     # Windows (PowerShell)
+   ./apps/utils/mailpit/mailpit         # macOS / Linux
    ```
 
    Con Docker también sirve: `docker run -d -p 1025:1025 -p 8025:8025 axllent/mailpit`.
