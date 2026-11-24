@@ -373,7 +373,8 @@ export function priceFor(plan: Pick<PlanDefinition, "prices">, interval: Billing
 }
 
 /** En español, 4 cifras no se agrupan por omisión ("2000"); en precios y límites se lee mejor "2.000". */
-const grouped = new Intl.NumberFormat("es", { useGrouping: "always", maximumFractionDigits: 2 });
+// Coma para los miles y punto para los decimales ($1,200.50), como los importes de mantenimiento.
+const grouped = new Intl.NumberFormat("en-US", { useGrouping: "always", maximumFractionDigits: 2 });
 
 export function formatCount(n: number): string {
   return grouped.format(n);

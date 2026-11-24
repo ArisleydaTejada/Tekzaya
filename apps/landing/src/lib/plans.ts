@@ -1,4 +1,4 @@
-import { PLAN_CATALOG, planDefinition, type PlanDefinition } from "@tekzaya/shared";
+import { formatUsd, PLAN_CATALOG, planDefinition, type PlanDefinition } from "@tekzaya/shared";
 import { API_URL } from "./site";
 
 /**
@@ -23,11 +23,9 @@ export async function loadPlans(): Promise<{ plans: PlanDefinition[]; source: "a
   return { plans: PLAN_CATALOG.filter((plan) => plan.isPublic && plan.isActive), source: "catalog" };
 }
 
-const grouped = new Intl.NumberFormat("es", { useGrouping: "always", maximumFractionDigits: 2 });
-
-/** `$60`, `$1.200`: con el separador de miles en español. */
+/** `$60`, `$1,200`: con coma para los miles, como en la app. */
 export function usd(cents: number): string {
-  return `$${grouped.format(cents / 100)}`;
+  return formatUsd(cents);
 }
 
 export function priceOf(plan: PlanDefinition, interval: "month" | "year"): number {
