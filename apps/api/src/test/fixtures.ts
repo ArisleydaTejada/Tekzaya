@@ -15,6 +15,7 @@ import { Invoice, Subscription, SubscriptionEvent } from "../models/billing.mode
 import {
   AuditEntry,
   ImpersonationToken,
+  LoginHandoff,
   JobRun,
   PlatformAudit,
   PlatformUser,
@@ -93,6 +94,7 @@ export async function resetDatabase(): Promise<Fixture> {
       TenantUsageDaily.deleteMany({}),
       TenantNote.deleteMany({}),
       ImpersonationToken.deleteMany({}),
+      LoginHandoff.deleteMany({}),
       AuditEntry.deleteMany({}),
       JobRun.deleteMany({}),
       clearMaintenanceData(),

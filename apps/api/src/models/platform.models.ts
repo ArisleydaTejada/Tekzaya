@@ -112,6 +112,22 @@ const impersonationTokenSchema = new Schema({
 
 export const ImpersonationToken = model("ImpersonationToken", impersonationTokenSchema, "impersonation_tokens");
 
+/**
+ * Pase de un solo uso para quien inicia sesión en la dirección de otra empresa:
+ * el login comprueba la contraseña allí y la web lo canjea en el subdominio
+ * correcto, donde vive la cookie de sesión.
+ */
+const loginHandoffSchema = new Schema({
+  tokenHash: { type: String, required: true, unique: true },
+  tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true },
+  userId: { type: Schema.Types.ObjectId, required: true },
+  expiresAt: { type: Date, required: true },
+  usedAt: { type: Date },
+});
+loginHandoffSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 3600 });
+
+export const LoginHandoff = model("LoginHandoff", loginHandoffSchema, "login_handoffs");
+
 /** Registro de auditoría de cada empresa: lo que hizo la plataforma dentro de ella. */
 const auditEntrySchema = new Schema({
   at: { type: Date, required: true, default: () => new Date() },

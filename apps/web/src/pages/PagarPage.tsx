@@ -169,7 +169,8 @@ function PayPlan({ params }: { params: URLSearchParams }) {
             )}
             {quote.data.downgradeGraceDays && (
               <p role="note" className="mt-3 rounded-lg border border-amber/40 bg-amber/10 px-3 py-2 text-sm text-[var(--content-ink)]">
-                Usas más de lo que permite este plan. Tendrás {quote.data.downgradeGraceDays} días con los límites actuales para ajustarte.
+                Usas más de lo que permite este plan. Tendrás {quote.data.downgradeGraceDays} días con los límites actuales para ajustarte;
+                si después sigues por encima, la cuenta quedará en solo lectura hasta que te ajustes o mejores el plan.
               </p>
             )}
             <p className="mt-3 text-xs text-[var(--content-ink-dim)]">

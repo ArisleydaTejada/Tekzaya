@@ -231,6 +231,79 @@ describe("precio fijo por plan y cambios con prorrateo (§7.4, paso 4)", () => {
     expect(after.body.entitlements.limits.maxAgents).toBe(5);
   });
 
+  it("si al terminar el plazo sigue por encima del plan, queda en solo lectura hasta ajustarse", async () => {
+    const agent = await admin();
+    await buy(agent, CARDS.ok);
+    // 7 técnicos; el Básico permite 5.
+    await agent.post("/api/v1/billing/checkout").send({ planCode: "basic", interval: "month" }).expect(201);
+    const during = await agent.get("/api/v1/me").expect(200);
+    expect(during.body.billing.downgradeGraceUntil).toBeTruthy();
+
+    // A 3 días del final, el aviso.
+    const reminder = await agent.post("/api/v1/billing/demo/advance-clock").send({ days: 12 }).expect(200);
+    expect(reminder.body.result).toContain("aviso: termina el plazo");
+    expect(sentMail().some((mail) => mail.subject.startsWith("Ajústate a tu plan"))).toBe(true);
+
+    const end = await agent.post("/api/v1/billing/demo/advance-clock").send({ days: 3 }).expect(200);
+    expect(end.body.result).toContain("solo lectura (agents)");
+    expect((await tenant()).overLimitSince).toBeTruthy();
+    const me = await agent.get("/api/v1/me").expect(200);
+    expect(me.body.billing.overLimitSince).toBeTruthy();
+    expect(me.body.billing.downgradeGraceUntil).toBeNull();
+
+    // Nadie crea ni cambia nada; ver sigue abierto.
+    const employee = await loginAs(fixture.users.employeeIt.email);
+    const blocked = await newTicket(employee);
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error.code).toBe("plan_over_limit");
+    expect((await newTicket(agent)).status).toBe(403);
+    expect((await employee.get("/api/v1/tickets")).status).toBe(200);
+    // Lo que reduce el uso solo lo hace el administrador.
+    expect((await employee.patch(`/api/v1/users/${String(fixture.users.supRrhh.id)}`).send({ status: "disabled" })).status).toBe(403);
+
+    // El administrador desactiva a dos personas y la cuenta vuelve sola.
+    for (const user of [fixture.users.supRrhh, fixture.users.supVentas]) {
+      await agent.patch(`/api/v1/users/${String(user.id)}`).send({ status: "disabled" }).expect(200);
+    }
+    const back = await agent.get("/api/v1/me").expect(200);
+    expect(back.body.billing.overLimitSince).toBeNull();
+    expect((await tenant()).overLimitSince).toBeUndefined();
+    expect((await newTicket(employee)).status).toBe(201);
+  });
+
+  it("una empresa que ya está por encima de su plan sin haber bajado recibe el mismo plazo", async () => {
+    // Como la Beta del seed: asignada directamente al Básico con 7 técnicos.
+    await assignPlan(fixture.tenantId, "basic");
+    invalidateTenantCache();
+    const agent = await admin();
+
+    const start = await agent.post("/api/v1/billing/demo/advance-clock").send({ days: 1 }).expect(200);
+    expect(start.body.result).toContain("por encima del plan: plazo hasta");
+    expect((await agent.get("/api/v1/me").expect(200)).body.billing.downgradeGraceUntil).toBeTruthy();
+    // Durante el plazo se sigue trabajando.
+    expect((await newTicket(agent)).status).toBe(201);
+
+    const end = await agent.post("/api/v1/billing/demo/advance-clock").send({ days: 14 }).expect(200);
+    expect(end.body.result).toContain("solo lectura (agents)");
+    expect((await newTicket(agent)).status).toBe(403);
+  });
+
+  it("mejorar el plan también levanta el bloqueo", async () => {
+    const agent = await admin();
+    await buy(agent, CARDS.ok);
+    await agent.post("/api/v1/billing/checkout").send({ planCode: "basic", interval: "month" }).expect(201);
+    await agent.post("/api/v1/billing/demo/advance-clock").send({ days: 15 }).expect(200);
+    expect((await newTicket(agent)).status).toBe(403);
+
+    await agent.post("/api/v1/billing/checkout").send({ planCode: "pro", interval: "month" }).expect(201);
+    expect((await newTicket(agent)).status).toBe(201);
+    expect((await tenant()).overLimitSince).toBeUndefined();
+
+    // Ya desbloqueada, bajar otra vez vuelve a dar el plazo.
+    const quote = await agent.post("/api/v1/billing/quote").send({ planCode: "basic", interval: "month" }).expect(200);
+    expect(quote.body.downgradeGraceDays).toBe(14);
+  });
+
   it("el saldo a favor se descuenta en la renovación", async () => {
     const agent = await admin();
     await buy(agent, CARDS.ok);

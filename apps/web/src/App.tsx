@@ -15,6 +15,7 @@ import AccessLinkPage from "./pages/AccessLinkPage";
 import EncontrarPage from "./pages/EncontrarPage";
 import RegistroPage from "./pages/RegistroPage";
 import VerificarPage from "./pages/VerificarPage";
+import ContinuarPage from "./pages/ContinuarPage";
 import SuplantarPage from "./pages/SuplantarPage";
 import LoginPage from "./pages/LoginPage";
 import { RealtimeProvider } from "./realtime/RealtimeContext";
@@ -104,6 +105,7 @@ export default function App() {
                   <Route path="/encontrar" element={<EncontrarPage />} />
                   {/* Plan SaaS F5: la consola de plataforma entra como una persona (§8.4). */}
                   <Route path="/suplantar" element={<SuplantarPage />} />
+                  <Route path="/continuar" element={<ContinuarPage />} />
                   <Route element={<RequireAuth />}>
                     <Route element={<AppShell />}>
                       <Route path="/tablero" element={<DashboardPage />} />

@@ -8,13 +8,22 @@ export class ApiRequestError extends Error {
   code: string;
   /** Errores por campo cuando el servidor rechaza un formulario (`validation_error`). */
   fields: Record<string, string[]>;
+  /** Datos extra que manda el servidor para actuar sobre el error (p. ej. `url`). */
+  details: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, fields: Record<string, string[]> = {}) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    fields: Record<string, string[]> = {},
+    details: Record<string, unknown> = {},
+  ) {
     super(message);
     this.name = "ApiRequestError";
     this.status = status;
     this.code = code;
     this.fields = fields;
+    this.details = details;
   }
 }
 
@@ -86,6 +95,7 @@ export async function apiFetch<T extends z.ZodType>(
       parsed.success ? parsed.data.error.code : "unknown_error",
       parsed.success ? parsed.data.error.message : "No se pudo contactar con el servidor",
       parsed.success ? (parsed.data.error.fields ?? {}) : {},
+      parsed.success ? (parsed.data.error.details ?? {}) : {},
     );
   }
 

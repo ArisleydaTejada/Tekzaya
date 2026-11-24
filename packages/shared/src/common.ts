@@ -40,6 +40,8 @@ export const apiError = z.object({
     message: z.string(),
     /** Errores por campo, con la misma forma que usa el formulario. */
     fields: z.record(z.string(), z.array(z.string())).optional(),
+    /** Datos extra para actuar sobre el error, p. ej. adónde redirigir. */
+    details: z.record(z.string(), z.unknown()).optional(),
   }),
 });
 export type ApiError = z.infer<typeof apiError>;

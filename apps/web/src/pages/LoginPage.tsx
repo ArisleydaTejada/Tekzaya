@@ -73,6 +73,15 @@ export default function LoginPage() {
 
   function handleAuthError(error: Error): void {
     const isApiError = error instanceof ApiRequestError;
+
+    // La cuenta es de otra empresa: el servidor ya comprobó la contraseña y manda
+    // un pase de un solo uso para entrar en su subdominio.
+    if (isApiError && error.code === "other_workspace" && typeof error.details.url === "string") {
+      setStatus("success");
+      window.location.assign(error.details.url);
+
+      return;
+    }
     // El servidor distingue bloqueo de credenciales incorrectas; la interfaz
     // refleja esa diferencia en vez de inventar su propio contador.
     setStatus(isApiError && error.code === "account_locked" ? "locked" : "error");

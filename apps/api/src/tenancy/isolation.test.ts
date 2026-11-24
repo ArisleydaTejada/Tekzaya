@@ -145,6 +145,45 @@ describe("una sesión no cruza de empresa", () => {
     expect(me.body.tenant).toMatchObject({ slug: "beta", name: "Beta S.A." });
   });
 
+  it("quien entra en la dirección de otra empresa va a la suya con un pase de un solo uso", async () => {
+    const email = "solo@beta.com";
+    await runAsTenant(beta.tenant, async () =>
+      User.create({
+        name: "Sólo Beta",
+        email,
+        passwordHash: await bcrypt.hash(BETA_PASSWORD, 4),
+        areaId: beta.area,
+        role: "employee",
+        status: "active",
+      }),
+    );
+
+    // Con la contraseña equivocada no se revela en qué empresa está.
+    const wrong = await request(app).post("/api/v1/auth/login").send({ email, password: "NoEsEsta123!" });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.error.details).toBeUndefined();
+
+    const redirect = await request(app).post("/api/v1/auth/login").send({ email, password: BETA_PASSWORD });
+    expect(redirect.status).toBe(409);
+    expect(redirect.body.error.code).toBe("other_workspace");
+    const url = new URL(redirect.body.error.details.url as string);
+    expect(url.hostname.startsWith("beta.")).toBe(true);
+    const token = url.searchParams.get("token")!;
+
+    // El pase es de Beta: en la empresa de origen no sirve.
+    expect((await request(app).post("/api/v1/auth/handoff").send({ token })).status).toBe(400);
+
+    const agent = request.agent(app).set("X-Tenant", "beta");
+    const redeemed = await agent.post("/api/v1/auth/handoff").send({ token });
+    expect(redeemed.status).toBe(200);
+    expect(redeemed.body.tenant).toMatchObject({ slug: "beta" });
+    expect((await agent.get("/api/v1/me")).body.email).toBe(email);
+
+    // Y sirve una sola vez.
+    const again = await request(app).post("/api/v1/auth/handoff").set("X-Tenant", "beta").send({ token });
+    expect(again.status).toBe(400);
+  });
+
   it("una empresa que no existe responde 404, una cancelada 403", async () => {
     const missing = await request(app).get("/api/v1/auth/session").set("X-Tenant", "nadie");
     expect(missing.status).toBe(404);

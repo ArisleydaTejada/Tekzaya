@@ -1,5 +1,6 @@
 import { initialsOf, type MeResponse } from "@tekzaya/shared";
 import { billingStateOf } from "../billing/clock";
+import { refreshOverLimit } from "../billing/overLimit";
 import { Area } from "../../models/area.model";
 import { Asset } from "../../models/maintenance.models";
 import { Tenant, type TenantDoc } from "../../models/tenant.model";
@@ -22,10 +23,12 @@ export async function buildMeResponse(userId: string): Promise<MeResponse> {
     Area.findById(user.areaId).lean(),
     Asset.exists({ areaId: user.areaId }),
     Tenant.findById(tenantId)
-      .select("slug name auth onboarding status pastDueSince trialEndsAt billingClockOffsetDays")
+      .select("slug name auth onboarding status pastDueSince trialEndsAt billingClockOffsetDays downgradeGrace overLimitSince")
       .lean<TenantDoc>(),
     entitlementsOf(tenantId),
   ]);
+  // Bloqueada por pasarse del plan: se cuenta otra vez, por si ya se ajustó.
+  if (tenant?.overLimitSince && !(await refreshOverLimit(tenant._id))) tenant.overLimitSince = undefined;
 
   return {
     id: String(user._id),

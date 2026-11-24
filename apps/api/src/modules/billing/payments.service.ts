@@ -22,6 +22,8 @@ import {
   type PlanLimits,
   type QuoteInput,
   type TestCardBehavior,
+  resolveEntitlements,
+  type LimitsOverride,
 } from "@tekzaya/shared";
 import type { Types } from "mongoose";
 import { env, isProduction } from "../../config/env";
@@ -42,6 +44,7 @@ import { addInterval, billingNow, billingStateOf } from "./clock";
 import { billingGateway, type ChargeKind, type GatewayCard } from "./gateway";
 import { notifyBillingAdmins } from "./billingMail";
 import { currentSubscription, monthlyRevenue, toMonthly, unitAmountOf } from "./subscription.service";
+import { describeExceeded, exceededLimits } from "./overLimit";
 import { usageSummary } from "./usage";
 
 export { addInterval, billingNow, billingStateOf };
@@ -213,7 +216,8 @@ async function compute(input: QuoteInput, tenant: TenantDoc, sub: SubDoc | null,
   // Bajar con cosas de sobra: se avisa antes y se dan 14 días (§4.4).
   const ent = await currentEntitlements();
   const { overLimits } = downgradeConflicts(await usageSummary(ent), plan, ent);
-  const graceLimits = overLimits.length && ent.planCode ? ent.limits : null;
+  // Ya bloqueada por pasarse del plan: cambiar otra vez de plan no regala otro plazo.
+  const graceLimits = overLimits.length && ent.planCode && !tenant.overLimitSince ? ent.limits : null;
 
   return {
     quote: {
@@ -223,7 +227,7 @@ async function compute(input: QuoteInput, tenant: TenantDoc, sub: SubDoc | null,
       creditAfter: credit - creditApplied + Math.max(0, -net),
       periodStart: periodStart.toISOString(),
       periodEnd: periodEnd.toISOString(),
-      downgradeGraceDays: overLimits.length ? DOWNGRADE_GRACE_DAYS : null,
+      downgradeGraceDays: graceLimits ? DOWNGRADE_GRACE_DAYS : null,
     },
     plan,
     lines,
@@ -677,16 +681,74 @@ export async function runBillingCycle(): Promise<string> {
     }
   }
 
-  // Terminó el plazo para ajustarse tras bajar de plan (§4.4).
-  if (tenant.downgradeGrace?.until && tenant.downgradeGrace.until <= now) {
-    tenantUnset.downgradeGrace = 1;
-    await notifyBillingAdmins(tenant, {
-      subject: "Terminó el plazo para ajustarte a tu plan",
-      title: "Ya rigen los límites de tu plan nuevo",
-      paragraphs: ["Lo que ya tienes no se borra, pero no podrás crear más de lo que permite tu plan."],
-      action: "Ver mi plan",
-    });
-    done.push("fin del plazo tras bajar de plan");
+  // Por encima del plan sin haber bajado desde Facturación (asignado desde la
+  // consola, límites recortados, datos de demostración): el mismo plazo.
+  if (!tenant.downgradeGrace?.until && !tenant.overLimitSince && status !== "canceled") {
+    const exceeded = await exceededLimits();
+    if (exceeded.length) {
+      const until = new Date(now.getTime() + DOWNGRADE_GRACE_DAYS * DAY_MS);
+      tenantSet.downgradeGrace = { until };
+      await notifyBillingAdmins(tenant, {
+        subject: "Tu empresa usa más de lo que permite su plan",
+        title: `Tienes hasta el ${fmt.format(until)} para ajustarte a tu plan`,
+        paragraphs: [
+          `${tenant.name} usa más de lo que permite su plan en ${describeExceeded(exceeded)}.`,
+          "Desactiva lo que sobra o mejora tu plan antes de esa fecha; si no, la cuenta quedará en solo lectura hasta que te ajustes.",
+        ],
+        action: "Ver mi plan",
+      });
+      done.push(`por encima del plan: plazo hasta ${until.toISOString().slice(0, 10)} (${exceeded.join(", ")})`);
+    }
+  }
+
+  // Plazo para ajustarse tras bajar de plan (§4.4). `entitlementsOf` ya aplica
+  // los límites nuevos en cuanto vence: aquí se cuenta con ellos.
+  const graceUntil = tenant.downgradeGrace?.until;
+  if (graceUntil) {
+    const reminderKey = `downgrade_ending_${graceUntil.toISOString().slice(0, 10)}`;
+    if (graceUntil <= now) {
+      tenantUnset.downgradeGrace = 1;
+      const exceeded = await exceededLimits();
+      if (exceeded.length) {
+        tenantSet.overLimitSince = now;
+        await notifyBillingAdmins(tenant, {
+          subject: "Tu cuenta de Tekzaya está en solo lectura",
+          title: "Tu empresa usa más de lo que permite su plan",
+          paragraphs: [
+            `Terminó el plazo para ajustarte a tu plan y ${tenant.name} sigue por encima en ${describeExceeded(exceeded)}.`,
+            "Hasta que te ajustes, nadie puede crear ni cambiar nada. Desactiva lo que sobra o mejora tu plan; el acceso vuelve en cuanto el uso quepa.",
+          ],
+          action: "Ver mi plan",
+        });
+        done.push(`fin del plazo tras bajar de plan: solo lectura (${exceeded.join(", ")})`);
+      } else {
+        await notifyBillingAdmins(tenant, {
+          subject: "Terminó el plazo para ajustarte a tu plan",
+          title: "Ya rigen los límites de tu plan nuevo",
+          paragraphs: ["Tu empresa ya está dentro de su plan. No podrás crear más de lo que permite."],
+          action: "Ver mi plan",
+        });
+        done.push("fin del plazo tras bajar de plan");
+      }
+    } else if (plan && graceUntil.getTime() - now.getTime() <= 3 * DAY_MS && !notices.has(reminderKey)) {
+      // Lo que pasará al vencer: los límites del plan nuevo, sin los del plazo.
+      const exceeded = await exceededLimits(
+        resolveEntitlements(plan, (tenant.limitsOverride as LimitsOverride | undefined) ?? null),
+      );
+      if (exceeded.length) {
+        notices.add(reminderKey);
+        await notifyBillingAdmins(tenant, {
+          subject: "Ajústate a tu plan antes de que la cuenta quede en solo lectura",
+          title: `El ${fmt.format(graceUntil)} termina el plazo para ajustarte a tu plan`,
+          paragraphs: [
+            `${tenant.name} todavía usa más de lo que permite su plan en ${describeExceeded(exceeded)}.`,
+            "Si sigue así cuando termine el plazo, la cuenta quedará en solo lectura hasta que te ajustes o mejores el plan.",
+          ],
+          action: "Ver mi plan",
+        });
+        done.push("aviso: termina el plazo tras bajar de plan");
+      }
+    }
   }
 
   sub.notices = [...notices];

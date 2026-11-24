@@ -165,7 +165,8 @@ export function SubscriptionSection({ account }: { account: BillingAccount }) {
       </dl>
       {account.downgradeGraceUntil && (
         <p role="note" className="mt-3 rounded-lg border border-amber/40 bg-amber/10 px-3 py-2 text-sm text-[var(--content-ink)]">
-          Hasta el {formatDate(account.downgradeGraceUntil)} se mantienen los límites de tu plan anterior para que te ajustes.
+          Hasta el {formatDate(account.downgradeGraceUntil)} se mantienen los límites de tu plan anterior para que te ajustes. Si
+          después sigues por encima, la cuenta quedará en solo lectura hasta que te ajustes o mejores el plan.
         </p>
       )}
 

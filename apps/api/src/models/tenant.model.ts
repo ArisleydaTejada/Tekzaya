@@ -66,6 +66,11 @@ const tenantSchema = new Schema(
       until: { type: Date },
       limits: { type: Schema.Types.Mixed },
     },
+    /**
+     * Venció `downgradeGrace` y la empresa seguía por encima de su plan: queda en
+     * solo lectura (salvo lo que reduce el uso) hasta ajustarse o mejorar el plan.
+     */
+    overLimitSince: { type: Date },
     deletedAt: { type: Date },
   },
   { timestamps: true },

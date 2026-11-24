@@ -27,6 +27,11 @@ export async function getGoogleClientId(): Promise<string | null> {
   return (await apiFetch("/auth/google/config", z.object({ clientId: z.string().nullable() }))).clientId;
 }
 
+/** Canjea el pase con el que el login de otra empresa manda aquí a la persona. */
+export function redeemHandoff(token: string): Promise<MeResponse> {
+  return apiFetch("/auth/handoff", meResponse, { method: "POST", body: JSON.stringify({ token }) });
+}
+
 export function loginWithGoogle(credential: string): Promise<MeResponse> {
   return apiFetch("/auth/google", meResponse, {
     method: "POST",

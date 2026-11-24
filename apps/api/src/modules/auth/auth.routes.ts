@@ -8,16 +8,19 @@ import {
   type ResetPasswordInput,
 } from "@tekzaya/shared";
 import bcrypt from "bcryptjs";
+import type { Types } from "mongoose";
 import { Router, type Request } from "express";
 import rateLimit from "express-rate-limit";
-import { env } from "../../config/env";
+import { env, tenantWebUrl } from "../../config/env";
 import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
 import { Area } from "../../models/area.model";
 import { User } from "../../models/user.model";
-import { AuditEntry, ImpersonationToken } from "../../models/platform.models";
+import { AuditEntry, ImpersonationToken, LoginHandoff } from "../../models/platform.models";
+import { Tenant } from "../../models/tenant.model";
 import { requireTenantId, runAsPlatform } from "../../tenancy/context";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { isTenantOpen } from "../../tenancy/resolveTenant";
 import {
   allowedDomainsOf,
   assertPasswordPolicy,
@@ -102,6 +105,7 @@ router.post("/auth/login", loginLimiter, validateBody(loginInput), accountLimite
   // Mismo mensaje exista o no la cuenta: no se confirma qué correos están registrados.
   const invalid = new AppError(401, "invalid_credentials", "Correo o contraseña incorrectos");
 
+  if (!user) await redirectToOwnWorkspace(email, password);
   if (!user?.passwordHash) throw invalid;
 
   if (user.lockedUntil && user.lockedUntil > new Date()) {
@@ -127,6 +131,82 @@ router.post("/auth/login", loginLimiter, validateBody(loginInput), accountLimite
     throw new AppError(403, "account_disabled", "Tu cuenta no está habilitada");
   }
   assertCanSignIn(tenant, user.role);
+
+  user.failedLoginAttempts = 0;
+  user.lockedUntil = undefined;
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  issueSession(res, user);
+  res.json(await buildMeResponse(String(user._id)));
+});
+
+const HANDOFF_TTL_MS = 2 * 60_000;
+/** Cuántas cuentas de otras empresas se prueban como mucho: cada una es un bcrypt. */
+const MAX_HANDOFF_CANDIDATES = 5;
+
+/**
+ * Quien escribe su correo en la dirección de otra empresa (`beta.com` en la de
+ * demo) no tiene cuenta aquí. Si el correo y la contraseña coinciden con una
+ * cuenta de otra empresa, no se le deja en «correo o contraseña incorrectos»: se
+ * le manda a su subdominio con un pase de un solo uso. Solo se revela la empresa
+ * a quien ya sabe la contraseña, así que no sirve para averiguar quién está dónde.
+ */
+async function redirectToOwnWorkspace(email: string, password: string): Promise<void> {
+  const here = String(requireTenantId("Inicio de sesión"));
+  const match = await runAsPlatform(async () => {
+    const candidates = await User.find({ email: email.toLowerCase(), status: "active", tenantId: { $ne: here } })
+      .select("+passwordHash tenantId lockedUntil")
+      .limit(MAX_HANDOFF_CANDIDATES)
+      .lean<{ _id: Types.ObjectId; tenantId: Types.ObjectId; passwordHash?: string; lockedUntil?: Date }[]>();
+    for (const candidate of candidates) {
+      if (!candidate.passwordHash || (candidate.lockedUntil && candidate.lockedUntil > new Date())) continue;
+      if (!(await bcrypt.compare(password, candidate.passwordHash))) continue;
+      const tenant = await Tenant.findOne({ _id: candidate.tenantId, deletedAt: null })
+        .select("slug name status auth")
+        .lean();
+      if (!tenant || tenant.auth?.password === false) continue;
+      if (!isTenantOpen(tenant.status) && tenant.status !== "suspended") continue;
+      return { user: candidate, tenant };
+    }
+    return null;
+  });
+  if (!match) return;
+
+  const token = randomBytes(32).toString("base64url");
+  await runAsPlatform(() =>
+    LoginHandoff.create({
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+      tenantId: match.tenant._id,
+      userId: match.user._id,
+      expiresAt: new Date(Date.now() + HANDOFF_TTL_MS),
+    }),
+  );
+  throw new AppError(409, "other_workspace", `Tu cuenta es de ${match.tenant.name}. Te llevamos allí…`, {
+    url: `${tenantWebUrl(match.tenant.slug)}/continuar?token=${token}`,
+    tenantName: match.tenant.name,
+  });
+}
+
+/** Canje del pase de `redirectToOwnWorkspace`, ya en el subdominio de la empresa. */
+router.post("/auth/handoff", async (req, res) => {
+  const token = String((req.body as { token?: unknown }).token ?? "");
+  const invalid = new AppError(400, "invalid_token", "Este enlace ya no es válido. Inicia sesión de nuevo.");
+  if (token.length < 20) throw invalid;
+  const tenantId = requireTenantId("Inicio de sesión");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+
+  const grant = await runAsPlatform(() =>
+    LoginHandoff.findOneAndUpdate(
+      { tokenHash, tenantId, usedAt: null, expiresAt: { $gt: new Date() } },
+      { $set: { usedAt: new Date() } },
+      { returnDocument: "after" },
+    ).lean(),
+  );
+  if (!grant) throw invalid;
+  const user = await User.findById(grant.userId);
+  if (!user || user.status !== "active") throw invalid;
+  assertCanSignIn(await currentTenant(), user.role);
 
   user.failedLoginAttempts = 0;
   user.lockedUntil = undefined;

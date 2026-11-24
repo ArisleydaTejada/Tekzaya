@@ -242,6 +242,13 @@ function BillingNotice() {
   } else if (state.phase === "suspended" && isAdmin) {
     tone = "border-red/40 bg-red/10";
     message = "El acceso de tu empresa está suspendido: solo los administradores entran.";
+  } else if (state.overLimitSince) {
+    tone = "border-red/40 bg-red/10";
+    message = isAdmin
+      ? "Tu empresa usa más de lo que permite su plan y está en solo lectura. Desactiva técnicos o áreas, da de baja activos o pausa preventivos hasta quedar dentro del plan, o mejóralo."
+      : "Tu empresa usa más de lo que permite su plan y está en solo lectura: puedes ver y exportar, pero no crear ni cambiar nada. Avísale a tu administrador.";
+  } else if (state.downgradeGraceUntil && isAdmin) {
+    message = `Tu plan nuevo permite menos de lo que usas. Ajústate antes del ${noticeDate.format(new Date(state.downgradeGraceUntil))} o la cuenta quedará en solo lectura.`;
   } else if (isAdmin && daysLeft !== null && daysLeft <= 3) {
     message = `Tu prueba gratis termina el ${noticeDate.format(new Date(state.trialEndsAt!))}.`;
   }

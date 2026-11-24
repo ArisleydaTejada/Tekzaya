@@ -185,12 +185,18 @@ export const billingState = z.object({
   readOnlyAt: z.string().nullable(),
   suspendAt: z.string().nullable(),
   trialEndsAt: z.string().nullable(),
+  /** Tras bajar de plan con cosas de sobra: hasta cuándo rigen los límites anteriores. */
+  downgradeGraceUntil: z.string().nullable().optional(),
+  /** Venció ese plazo y sigue por encima del plan: la cuenta está en solo lectura. */
+  overLimitSince: z.string().nullable().optional(),
 });
 export type BillingState = z.infer<typeof billingState>;
 
 /** Códigos de la API cuando el impago corta el uso. */
 export const BILLING_READ_ONLY = "billing_read_only";
 export const BILLING_SUSPENDED = "billing_suspended";
+/** Venció el plazo tras bajar de plan y la empresa sigue usando más de lo que permite. */
+export const PLAN_OVER_LIMIT = "plan_over_limit";
 
 // ── Pantalla "Plan y facturación" con el cobro ───────────────
 

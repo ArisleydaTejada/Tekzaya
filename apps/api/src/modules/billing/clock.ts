@@ -36,6 +36,9 @@ export function billingStateOf(tenant: TenantDoc): BillingState {
     readOnlyAt: pastDue && since ? new Date(since.getTime() + PAST_DUE_GRACE_DAYS * DAY_MS).toISOString() : null,
     suspendAt: pastDue && since ? new Date(since.getTime() + PAST_DUE_SUSPEND_DAYS * DAY_MS).toISOString() : null,
     trialEndsAt: tenant.status === "trialing" && tenant.trialEndsAt ? tenant.trialEndsAt.toISOString() : null,
+    downgradeGraceUntil:
+      tenant.downgradeGrace?.until && tenant.downgradeGrace.until > now ? tenant.downgradeGrace.until.toISOString() : null,
+    overLimitSince: tenant.overLimitSince ? tenant.overLimitSince.toISOString() : null,
   };
 }
 
