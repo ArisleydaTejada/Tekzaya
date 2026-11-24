@@ -1,0 +1,108 @@
+---
+import type { ThemedShot } from "../lib/shots";
+import ThemedPicture from "./ThemedPicture.astro";
+
+interface Props {
+  /** Nombre del carrusel para los lectores de pantalla. */
+  label: string;
+  slides: { shot: ThemedShot; alt: string; caption: string }[];
+}
+
+const { label, slides } = Astro.props;
+---
+
+<!--
+  Varias capturas en el mismo hueco. Se desliza con el dedo o la rueda (scroll
+  con imán), con las flechas o con los puntos; sin JavaScript sigue siendo una
+  fila que se desplaza.
+-->
+<section class="shot-carousel" aria-roledescription="carrusel" aria-label={label} data-carousel>
+  <div class="overflow-hidden rounded-2xl bg-panel p-1.5 shadow-[0_24px_60px_-28px_rgba(34,31,44,0.7)] ring-1 ring-black/10">
+    <ul class="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain rounded-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-carousel-track>
+      {
+        slides.map((slide, index) => (
+          <li
+            class="w-full shrink-0 snap-center"
+            aria-roledescription="diapositiva"
+            aria-label={`${index + 1} de ${slides.length}: ${slide.caption}`}
+          >
+            <ThemedPicture shot={slide.shot} alt={slide.alt} sizes="(min-width: 1024px) 720px, 100vw" widths={[480, 800, 1200, 1600]} class="block h-auto w-full" />
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+
+  <div class="mt-4 flex items-center justify-between gap-4">
+    <p class="text-sm font-medium text-[var(--content-ink-dim)]" aria-live="polite" data-caption>{slides[0]?.caption}</p>
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-1.5" role="group" aria-label="Elegir captura">
+        {
+          slides.map((slide, index) => (
+            <button
+              type="button"
+              data-dot={index}
+              aria-label={`Ver ${slide.caption}`}
+              aria-current={index === 0 ? "true" : "false"}
+              class="h-2 rounded-full bg-[var(--content-border)] transition-all aria-[current=true]:w-6 aria-[current=true]:bg-accent [&:not([aria-current=true])]:w-2"
+            />
+          ))
+        }
+      </div>
+      <button type="button" data-prev aria-label="Captura anterior" class="carousel-arrow">
+        <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+      </button>
+      <button type="button" data-next aria-label="Captura siguiente" class="carousel-arrow">
+        <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+      </button>
+    </div>
+  </div>
+</section>
+
+<style>
+  .carousel-arrow {
+    display: flex;
+    height: 2.5rem;
+    width: 2.5rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    border: 1px solid var(--content-border);
+    color: var(--content-ink);
+    transition: border-color 0.15s, background-color 0.15s;
+  }
+  .carousel-arrow:hover {
+    border-color: var(--color-accent);
+    background: var(--content-surface);
+  }
+</style>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>("[data-carousel]")) {
+    const track = root.querySelector<HTMLElement>("[data-carousel-track]")!;
+    const slides = [...track.children] as HTMLElement[];
+    const dots = [...root.querySelectorAll<HTMLButtonElement>("[data-dot]")];
+    const caption = root.querySelector<HTMLElement>("[data-caption]");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let current = 0;
+
+    const go = (index: number) => {
+      const next = (index + slides.length) % slides.length;
+      track.scrollTo({ left: next * track.clientWidth, behavior: reduce ? "auto" : "smooth" });
+    };
+
+    // La diapositiva visible manda, se llegue a ella como se llegue (dedo, rueda, botones).
+    const sync = () => {
+      const index = Math.round(track.scrollLeft / Math.max(track.clientWidth, 1));
+      if (index === current) return;
+      current = index;
+      dots.forEach((dot, i) => dot.setAttribute("aria-current", String(i === index)));
+      if (caption) caption.textContent = (slides[index]?.getAttribute("aria-label") ?? "").replace(/^\d+ de \d+: /, "");
+    };
+
+    track.addEventListener("scroll", () => window.requestAnimationFrame(sync), { passive: true });
+    dots.forEach((dot, i) => dot.addEventListener("click", () => go(i)));
+    root.querySelector("[data-prev]")?.addEventListener("click", () => go(current - 1));
+    root.querySelector("[data-next]")?.addEventListener("click", () => go(current + 1));
+  }
+</script>

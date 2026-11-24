@@ -1,24 +1,24 @@
 ---
-import { Image } from "astro:assets";
 import { TRIAL_DAYS } from "@tekzaya/shared";
-import logoWhite from "../assets/logo/LogoIconWhite.png";
-import activo from "../assets/screens/activo-dark.jpg";
-import kanban from "../assets/screens/kanban-dark.jpg";
-import tablero from "../assets/screens/tablero-dark.jpg";
-import ticketOt from "../assets/screens/ticket-ot-dark.jpg";
-import tickets from "../assets/screens/tickets-dark.jpg";
 import Faq from "../components/Faq.astro";
+import FlowSpotlight from "../components/FlowSpotlight.astro";
 import Pricing from "../components/Pricing.astro";
 import Shot from "../components/Shot.astro";
+import ShotCarousel from "../components/ShotCarousel.astro";
+import SignupForm from "../components/SignupForm.astro";
+import ThemedPicture from "../components/ThemedPicture.astro";
 import Layout from "../layouts/Layout.astro";
 import { loadPlans, priceOf } from "../lib/plans";
+import { CROPS, SHOTS } from "../lib/shots";
 import { SIGNUP_URL } from "../lib/site";
 
 /*
  * Landing de Tekzaya (plan SaaS F6, §9.2). Dirección: la misma marca que la app
  * (morado #58479d, Poppins y Nunito) y su metáfora de tablero de instrumentos:
  * cada captura va montada en la plancha oscura del login, que también abre y
- * cierra la página. Una sola acción principal por pantalla: "Prueba gratis".
+ * cierra la página. Una sola acción principal por pantalla: "Prueba gratis",
+ * que lleva al formulario del final. Claro u oscuro, y cada captura en el tema
+ * que se está viendo.
  *
  * La franja de confianza (§9.2, sección 2) no está: todavía no hay clientes y
  * no se inventan logos ni cifras.
@@ -73,19 +73,53 @@ const STEPS = [
   },
 ];
 
-const FEATURES = [
-  { title: "SLA en horario laboral", body: "Los plazos cuentan solo las horas hábiles de tu empresa, con sus festivos y pausas." },
-  { title: "IA que prioriza y sugiere", body: "Propone área y categoría, resume conversaciones largas y estima el costo de una orden." },
-  { title: "Kanban", body: "Arrastra los tickets entre estados; la API valida cada paso del ciclo de vida." },
-  { title: "Preventivos automáticos", body: "Cada plan de mantenimiento genera su orden de trabajo a tiempo, sin que nadie tenga que acordarse." },
-  { title: "Reportes con 11 tipos de gráfica", body: "Plantillas listas y reportes propios, exportables a Excel." },
-  { title: "Solicitantes ilimitados", body: "Toda la empresa puede pedir ayuda: solo cuentan quienes atienden." },
+/** Iconos de trazo (24 × 24), uno por función: el contenido de cada `<svg>`. */
+const ICONS = {
+  clock: '<circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />',
+  sparkle: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />',
+  kanban: '<rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="10" y="4" width="5" height="11" rx="1.5" /><rect x="17" y="4" width="4" height="7" rx="1.5" />',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /><path d="m9 15 2 2 4-4" />',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />',
+  users: '<circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5" />',
+} as const;
+
+const FEATURES: { icon: keyof typeof ICONS; title: string; body: string }[] = [
+  { icon: "clock", title: "SLA en horario laboral", body: "Los plazos cuentan solo las horas hábiles de tu empresa, con sus festivos y pausas." },
+  { icon: "sparkle", title: "IA que prioriza y sugiere", body: "Propone área y categoría, resume conversaciones largas y estima el costo de una orden." },
+  { icon: "kanban", title: "Kanban", body: "Arrastra los tickets entre estados; la API valida cada paso del ciclo de vida." },
+  { icon: "calendar", title: "Preventivos automáticos", body: "Cada plan de mantenimiento genera su orden de trabajo a tiempo, sin que nadie tenga que acordarse." },
+  { icon: "chart", title: "Reportes con 11 tipos de gráfica", body: "Plantillas listas y reportes propios, exportables a Excel." },
+  { icon: "users", title: "Solicitantes ilimitados", body: "Toda la empresa puede pedir ayuda: solo cuentan quienes atienden." },
 ];
 
-const CHAIN = [
-  { ref: "TK-000096", label: "Ticket: el aire de la sala gotea" },
-  { ref: "ACT-0051", label: "Equipo: aire acondicionado" },
-  { ref: "OT-0166", label: "Orden de trabajo en curso" },
+type Zone = { x: number; y: number; width: number; height: number };
+
+/** Del ticket a la orden, sobre la captura real del ticket (zonas a 2000 × 1250). */
+const FLOW_STEPS: { ref: string; text: string; zones: [Zone, Zone] }[] = [
+  {
+    ref: "TK-000096",
+    text: "Andrés, de Marketing, avisa que se cayó el wifi en Ventas.",
+    zones: [
+      { x: 428, y: 150, width: 348, height: 60 },
+      { x: 480, y: 370, width: 876, height: 112 },
+    ],
+  },
+  {
+    ref: "ACT-0051",
+    text: "Daury, de IT, vincula el punto de acceso afectado y ve sus averías anteriores.",
+    zones: [
+      { x: 655, y: 615, width: 578, height: 30 },
+      { x: 1515, y: 640, width: 440, height: 335 },
+    ],
+  },
+  {
+    ref: "OT-0166",
+    text: "Abre la orden desde el ticket. Cuando termine, la conversación lo registra y Andrés lo ve.",
+    zones: [
+      { x: 680, y: 782, width: 530, height: 30 },
+      { x: 1535, y: 985, width: 398, height: 138 },
+    ],
+  },
 ];
 
 // Datos estructurados para buscadores (§9.4): el producto y sus precios.
@@ -117,15 +151,17 @@ const secondaryOnDark =
   description={`Cada solicitud atendida a tiempo y cada equipo funcionando. Tickets con plazos en horario laboral, mantenimiento de activos e IA. Prueba ${TRIAL_DAYS} días gratis, sin tarjeta.`}
   jsonLd={jsonLd}
 >
-  <!-- 1 · Portada: la plancha oscura del login, con la captura del tablero. -->
+  <!-- 1 · Portada: la plancha oscura del login. La captura va inclinada, como una
+       pantalla vista de lado, y encima flotan dos piezas reales, una por módulo. -->
   <section aria-labelledby="portada-titulo" class="px-2 pt-2 sm:px-4 sm:pt-4">
     <div class="relative isolate overflow-hidden rounded-3xl bg-[linear-gradient(155deg,#2c2640_0%,#221f2c_45%,#1a1722_100%)] ring-1 ring-white/12">
-      <div aria-hidden="true" class="pointer-events-none absolute -right-40 -top-56 -z-10 h-[44rem] w-[44rem] rounded-full bg-[radial-gradient(closest-side,rgba(181,163,207,0.22),rgba(88,71,157,0.1)_55%,transparent)]"></div>
-      <div class="mx-auto grid max-w-7xl gap-12 px-5 pb-10 pt-16 sm:px-8 lg:grid-cols-12 lg:items-center lg:pb-20 lg:pt-24">
-        <div class="lg:col-span-5">
+      <div aria-hidden="true" class="pointer-events-none absolute -right-40 -top-48 -z-10 h-[46rem] w-[46rem] rounded-full bg-[radial-gradient(closest-side,rgba(181,163,207,0.30),rgba(88,71,157,0.12)_55%,transparent)]"></div>
+      <div class="mx-auto grid max-w-7xl items-center gap-12 px-5 pt-14 sm:px-8 lg:grid-cols-[minmax(0,6fr)_minmax(0,7fr)] lg:pt-20">
+        <div class="hero-enter lg:pb-28">
           <p class="font-display text-xs font-semibold uppercase tracking-[0.18em] text-accent-soft">Tickets + Mantenimiento</p>
-          <h1 id="portada-titulo" class="mt-4 font-display text-4xl font-semibold leading-[1.08] tracking-tight text-panel-ink md:text-6xl">
-            Cada solicitud atendida a tiempo. Cada equipo funcionando.
+          <h1 id="portada-titulo" class="mt-4 font-display text-4xl font-semibold leading-[1.08] tracking-tight text-panel-ink md:text-5xl xl:text-6xl">
+            <span class="block">Cada solicitud atendida a tiempo.</span>
+            <span class="block text-accent-soft">Cada equipo funcionando.</span>
           </h1>
           <p class="mt-6 max-w-lg text-lg leading-relaxed text-panel-ink-dim">
             Las personas piden ayuda, las áreas responden con plazos claros y cada equipo guarda su historia. En una sola plataforma, para toda tu empresa.
@@ -136,14 +172,40 @@ const secondaryOnDark =
           </div>
           <p class="mt-4 text-sm text-panel-ink-dim">Sin tarjeta. Todo el plan Profesional durante la prueba.</p>
         </div>
-        <div class="lg:col-span-7">
-          <Shot
-            src={tablero}
-            eager
-            sizes="(min-width: 1024px) 720px, 100vw"
-            alt="Tablero de Tekzaya: tickets abiertos, plazos en riesgo, carga por persona y estado de los equipos."
-            class="!bg-white/5 ring-white/15"
-          />
+
+        <!-- La captura baja por debajo del borde de la plancha: es una ventana a la aplicación. -->
+        <div class="relative -mb-10 sm:-mb-16 lg:-mb-24 lg:-mr-24 xl:-mr-40">
+          <div class="hero-enter hero-enter-1 origin-left rounded-2xl bg-black/30 p-2 shadow-[0_40px_80px_-20px_rgba(0,0,0,0.7)] ring-1 ring-white/15 lg:[transform:perspective(2200px)_rotateY(-9deg)_rotateX(4deg)]">
+            <ThemedPicture
+              shot={SHOTS.tickets}
+              eager
+              alt="Lista de tickets del área de IT y Sistemas, con estado, solicitante, responsables, plazo de SLA y prioridad de cada uno."
+              sizes="(min-width: 1024px) 860px, 100vw"
+              widths={[640, 960, 1280, 1720]}
+              class="block h-auto w-full rounded-xl"
+            />
+          </div>
+          <!-- Las piezas sueltas repiten lo que ya dice la captura: para un lector de pantalla son decorado. -->
+          <div aria-hidden="true" class="hero-enter hero-enter-2 absolute -left-4 top-[12%] w-[42%] sm:-left-10 lg:-left-6 lg:top-[36%] lg:w-[34%]">
+            <ThemedPicture
+              shot={CROPS.ticket}
+              alt=""
+              eager
+              sizes="(min-width: 1024px) 300px, 42vw"
+              widths={[266, 532]}
+              class="block h-auto w-full rounded-xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.65)] ring-1 ring-black/10"
+            />
+          </div>
+          <div aria-hidden="true" class="hero-enter hero-enter-3 absolute bottom-[18%] right-2 w-[46%] sm:right-6 lg:bottom-[26%] lg:right-28 lg:w-[36%] xl:right-44">
+            <ThemedPicture
+              shot={CROPS.costo}
+              alt=""
+              eager
+              sizes="(min-width: 1024px) 320px, 46vw"
+              widths={[320, 640]}
+              class="block h-auto w-full rounded-xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.65)] ring-1 ring-black/10"
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -186,9 +248,14 @@ const secondaryOnDark =
             {TICKET_POINTS.map((point) => <li class="border-l-2 border-accent/40 pl-4 leading-relaxed">{point}</li>)}
           </ul>
         </div>
-        <div class="grid gap-4 lg:col-span-7" data-reveal>
-          <Shot src={tickets} alt="Lista de tickets con su estado, prioridad, responsable y el plazo que les queda." />
-          <Shot src={kanban} alt="Tickets en columnas por estado, en el tablero Kanban." class="hidden sm:block" />
+        <div class="lg:col-span-7" data-reveal>
+          <ShotCarousel
+            label="Capturas de Tickets"
+            slides={[
+              { shot: SHOTS.tickets, caption: "Lista de tickets", alt: "Lista de tickets con su estado, prioridad, responsable y el plazo que les queda." },
+              { shot: SHOTS.kanban, caption: "Tablero Kanban", alt: "Tickets en columnas por estado, en el tablero Kanban." },
+            ]}
+          />
         </div>
       </div>
 
@@ -200,33 +267,21 @@ const secondaryOnDark =
           </ul>
         </div>
         <div class="lg:order-1 lg:col-span-7" data-reveal>
-          <Shot src={activo} alt="Ficha de un equipo con sus fallas, órdenes de trabajo, costos y disponibilidad." />
+          <Shot shot={SHOTS.activo} alt="Ficha de un equipo con sus fallas, órdenes de trabajo, costos y disponibilidad." />
         </div>
       </div>
 
-      <div class="mt-24 grid items-center gap-10 rounded-3xl border border-[var(--content-border)] bg-[var(--content-surface)] p-6 sm:p-10 lg:grid-cols-12" data-reveal>
-        <div class="lg:col-span-5">
+      <div class="mt-24" data-reveal>
+        <FlowSpotlight
+          shot={SHOTS.ticketOt}
+          steps={FLOW_STEPS}
+          alt="Ticket TK-000096 con su conversación, el equipo afectado ACT-0051 y la orden de trabajo OT-0166 en progreso."
+        >
           <h3 class="font-display text-2xl font-semibold md:text-3xl">Cómo se unen</h3>
           <p class="mt-3 leading-relaxed text-[var(--content-ink-dim)]">
-            Un ticket se vincula al equipo afectado y, con un clic, abre su orden de trabajo. El ticket muestra cómo va la orden; el equipo guarda las dos cosas.
+            Un ticket se vincula al equipo afectado y abre su orden de trabajo. Pasa por cada paso para ver dónde ocurre.
           </p>
-          <ol aria-label="Del ticket a la orden de trabajo" class="mt-6 flex flex-col">
-            {
-              CHAIN.map((link, index) => (
-                <li class="flex flex-col">
-                  {index > 0 && <span aria-hidden="true" class="ml-6 h-4 w-px bg-accent/50" />}
-                  <span class="rounded-xl border border-[var(--content-border)] bg-[var(--content-bg)] px-4 py-3">
-                    <span class="block text-xs font-semibold tracking-wide text-accent-ink">{link.ref}</span>
-                    <span class="mt-0.5 block text-sm font-medium">{link.label}</span>
-                  </span>
-                </li>
-              ))
-            }
-          </ol>
-        </div>
-        <div class="lg:col-span-7">
-          <Shot src={ticketOt} alt="El ticket TK-000096 con el equipo ACT-0051 y la orden de trabajo OT-0166 en curso." />
-        </div>
+        </FlowSpotlight>
       </div>
     </div>
   </section>
@@ -262,7 +317,20 @@ const secondaryOnDark =
         {
           FEATURES.map((feature) => (
             <li data-reveal>
-              <h3 class="font-display text-lg font-semibold">{feature.title}</h3>
+              <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/10 text-accent-ink ring-1 ring-accent/20">
+                <svg
+                  viewBox="0 0 24 24"
+                  class="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                  set:html={ICONS[feature.icon]}
+                />
+              </span>
+              <h3 class="mt-4 font-display text-lg font-semibold">{feature.title}</h3>
               <p class="mt-2 leading-relaxed text-[var(--content-ink-dim)]">{feature.body}</p>
             </li>
           ))
@@ -277,20 +345,6 @@ const secondaryOnDark =
   <!-- 8 · Preguntas frecuentes -->
   <Faq />
 
-  <!-- 9 · Llamada final: la misma plancha de la portada cierra la página. -->
-  <section aria-labelledby="cierre-titulo" class="px-2 pb-2 sm:px-4 sm:pb-4">
-    <div class="relative isolate overflow-hidden rounded-3xl bg-[linear-gradient(155deg,#2c2640_0%,#221f2c_45%,#1a1722_100%)] ring-1 ring-white/12">
-      <div aria-hidden="true" class="pointer-events-none absolute -bottom-56 -left-40 -z-10 h-[40rem] w-[40rem] rounded-full bg-[radial-gradient(closest-side,rgba(181,163,207,0.24),rgba(88,71,157,0.1)_55%,transparent)]"></div>
-      <Image src={logoWhite} alt="" aria-hidden="true" width={416} class="pointer-events-none absolute -right-16 top-1/2 -z-10 hidden h-auto w-[26rem] -translate-y-1/2 opacity-[0.07] md:block" />
-      <div class="mx-auto max-w-7xl px-5 py-16 sm:px-8 lg:py-24">
-        <h2 id="cierre-titulo" class="max-w-2xl font-display text-3xl font-semibold leading-tight tracking-tight text-panel-ink md:text-5xl">
-          Empieza hoy. En 14 días sabrás si es para tu equipo.
-        </h2>
-        <p class="mt-5 max-w-xl text-lg leading-relaxed text-panel-ink-dim">
-          Crea tu espacio, invita a tu equipo y carga datos de ejemplo para recorrerlo. Sin tarjeta.
-        </p>
-        <a href={SIGNUP_URL} class={`${primary} mt-9`} data-track="Prueba gratis" data-track-place="cierre">Prueba {TRIAL_DAYS} días gratis</a>
-      </div>
-    </div>
-  </section>
+  <!-- 9 · Prueba gratis: el formulario cierra la página sobre la misma plancha de la portada. -->
+  <SignupForm />
 </Layout>

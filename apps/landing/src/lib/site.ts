@@ -7,8 +7,11 @@ const env = import.meta.env;
 /** La app de las empresas: `app.tekzaya.com` en producción. */
 export const APP_URL = String(env.PUBLIC_APP_URL || "http://localhost:5173").replace(/\/$/, "");
 
-/** El registro de una empresa nueva (plan SaaS §5.4): empieza la prueba de 14 días. */
-export const SIGNUP_URL = `${APP_URL}/registro`;
+/**
+ * El registro de una empresa nueva (plan SaaS §5.4): el formulario del final de
+ * la landing, que empieza la prueba de 14 días sin cambiar de pantalla.
+ */
+export const SIGNUP_URL = "/#prueba";
 
 /** Entrar a un espacio existente. En producción, `app.tekzaya.com/encontrar` pide el correo. */
 export const LOGIN_URL = String(env.PUBLIC_LOGIN_URL || `${APP_URL}/ingresar`);

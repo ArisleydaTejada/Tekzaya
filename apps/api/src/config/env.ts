@@ -54,6 +54,8 @@ const envSchema = z.object({
   // empresa nunca sirva en /platform aunque alguien lo copie a la otra cookie.
   PLATFORM_JWT_SECRET: z.string().min(32).optional(),
   CONSOLE_ORIGIN: z.string().default("http://localhost:5175"),
+  // La landing (Astro) llama sin sesión a /public: precios, subdominio libre y registro.
+  LANDING_ORIGIN: z.string().default("http://localhost:4321"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   ALLOWED_GOOGLE_DOMAIN: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),

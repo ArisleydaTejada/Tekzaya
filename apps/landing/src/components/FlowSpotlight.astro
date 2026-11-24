@@ -1,0 +1,143 @@
+---
+import type { ThemedShot } from "../lib/shots";
+import ThemedPicture from "./ThemedPicture.astro";
+
+/** Una zona de la captura, en píxeles de la imagen vista a 2000 × 1250. */
+interface Zone {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface Props {
+  shot: ThemedShot;
+  alt: string;
+  /** Siempre dos zonas por paso: así cada paso se desliza desde el anterior. */
+  steps: { ref: string; text: string; zones: [Zone, Zone] }[];
+}
+
+const { shot, alt, steps } = Astro.props;
+
+const VIEW_WIDTH = 2000;
+const VIEW_HEIGHT = 1250;
+const PAD = 10;
+
+const padded = (zone: Zone) => ({ x: zone.x - PAD, y: zone.y - PAD, width: zone.width + PAD * 2, height: zone.height + PAD * 2 });
+const first = steps[0]!.zones.map(padded);
+const maskId = "flow-spotlight-mask";
+---
+
+<!--
+  Los pasos de un ticket que abre una orden de trabajo, sobre la captura real de
+  ese ticket: al elegir un paso, la imagen oscurece todo menos las partes de la
+  pantalla de las que habla. Explica lo que una imagen fija no puede: dónde mirar.
+  En pantallas anchas, el texto (el `slot`) y los pasos van en una columna al
+  lado de la captura, para verlos a la vez sin desplazarse; en móvil, debajo.
+-->
+<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-x-8 lg:gap-y-6" data-spotlight data-steps={JSON.stringify(steps.map((step) => step.zones.map(padded)))}>
+  <div class="lg:col-start-2 lg:row-start-1 lg:self-end"><slot /></div>
+  <div class="rounded-2xl bg-panel p-2 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:self-center shadow-[0_24px_60px_-28px_rgba(34,31,44,0.7)] ring-1 ring-white/10 sm:p-2.5">
+    <div class="relative overflow-hidden rounded-xl">
+      <ThemedPicture shot={shot} alt={alt} sizes="(min-width: 1280px) 880px, 100vw" widths={[800, 1200, 1600, 2160]} class="block h-auto w-full" />
+      <svg viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`} preserveAspectRatio="none" aria-hidden="true" class="pointer-events-none absolute inset-0 h-full w-full">
+        <defs>
+          <mask id={maskId}>
+            <rect width={VIEW_WIDTH} height={VIEW_HEIGHT} fill="white" />
+            {first.map((rect) => <rect class="spot" rx="18" fill="black" x={rect.x} y={rect.y} width={rect.width} height={rect.height} />)}
+          </mask>
+        </defs>
+        <rect width={VIEW_WIDTH} height={VIEW_HEIGHT} fill="rgb(18 16 26 / 0.55)" mask={`url(#${maskId})`} />
+        {first.map((rect) => <rect class="spot" rx="18" fill="none" stroke="#b5a3cf" stroke-width="5" x={rect.x} y={rect.y} width={rect.width} height={rect.height} />)}
+      </svg>
+    </div>
+  </div>
+
+  <!-- El recorrido: la barra de cada paso (arriba; al lado en la columna) se llena hasta el elegido. -->
+  <ol class="grid gap-3 md:grid-cols-3 md:gap-4 lg:col-start-2 lg:row-start-2 lg:grid-cols-1 lg:gap-3 lg:self-start">
+    {
+      steps.map((step, index) => (
+        <li>
+          <button
+            type="button"
+            data-step={index}
+            aria-pressed={index === 0 ? "true" : "false"}
+            class="flow-step relative h-full w-full rounded-xl border px-4 pb-4 pt-3 text-left transition-colors lg:pl-6 lg:pt-4"
+          >
+            <span aria-hidden="true" class="flow-bar mb-3 block h-1 rounded-full transition-colors lg:absolute lg:inset-y-3 lg:left-2.5 lg:mb-0 lg:h-auto lg:w-1" />
+            <span class="inline-block rounded-md bg-accent/10 px-1.5 py-0.5 text-[0.8125rem] font-bold tabular-nums text-accent-ink">{step.ref}</span>
+            <span class="mt-2 block leading-relaxed text-[var(--content-ink)]">{step.text}</span>
+          </button>
+        </li>
+      ))
+    }
+  </ol>
+</div>
+
+<style>
+  /* Las zonas se desplazan de un paso al otro; con "reducir movimiento", saltan. */
+  .spot {
+    transition:
+      x 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+      y 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+      width 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spot {
+      transition: none;
+    }
+  }
+  .flow-step {
+    border-color: var(--content-border);
+  }
+  .flow-step:hover {
+    border-color: var(--field-border);
+  }
+  .flow-step[aria-pressed="true"] {
+    border-color: var(--color-accent);
+    background: var(--content-surface);
+    box-shadow: var(--content-shadow);
+  }
+  .flow-bar {
+    background: var(--content-border);
+  }
+  .flow-step[data-reached="true"] .flow-bar {
+    background: var(--color-accent);
+  }
+</style>
+
+<script>
+  type Rect = { x: number; y: number; width: number; height: number };
+
+  for (const root of document.querySelectorAll<HTMLElement>("[data-spotlight]")) {
+    const steps = JSON.parse(root.dataset.steps ?? "[]") as Rect[][];
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>("[data-step]")];
+    const masks = [...root.querySelectorAll<SVGRectElement>("mask .spot")];
+    const outlines = [...root.querySelectorAll<SVGRectElement>("svg > .spot")];
+
+    const show = (index: number) => {
+      const zones = steps[index];
+      if (!zones) return;
+      for (const group of [masks, outlines]) {
+        group.forEach((rect, i) => {
+          const zone = zones[i]!;
+          // Como propiedades CSS (no atributos), para que la transición las anime.
+          rect.style.x = `${zone.x}px`;
+          rect.style.y = `${zone.y}px`;
+          rect.style.width = `${zone.width}px`;
+          rect.style.height = `${zone.height}px`;
+        });
+      }
+      buttons.forEach((button, i) => {
+        button.setAttribute("aria-pressed", String(i === index));
+        button.dataset.reached = String(i <= index);
+      });
+    };
+
+    show(0);
+    buttons.forEach((button, index) => {
+      for (const event of ["click", "mouseenter", "focus"]) button.addEventListener(event, () => show(index));
+    });
+  }
+</script>

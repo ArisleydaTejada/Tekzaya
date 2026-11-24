@@ -1,0 +1,246 @@
+---
+import { Image } from "astro:assets";
+import { TRIAL_DAYS } from "@tekzaya/shared";
+import logoWhite from "../assets/logo/LogoIconWhite.png";
+import { API_URL, APP_URL } from "../lib/site";
+
+// El dominio de los espacios: `acme.tekzaya.com` en producción, `acme.localhost:5173` en desarrollo.
+const workspaceHost = new URL(APP_URL).host.replace(/^app\./, "");
+
+const input =
+  "mt-1.5 block min-h-11 w-full rounded-lg border border-white/15 bg-white/[0.06] px-3 text-[0.9375rem] text-panel-ink placeholder:text-panel-ink-dim/70 focus:border-accent-soft focus:outline-none focus:ring-2 focus:ring-accent-soft/30";
+const label = "mt-4 block text-sm font-medium text-panel-ink";
+---
+
+<!--
+  Prueba gratis (plan SaaS §5.4), en la misma página: el formulario cierra la
+  landing sobre la plancha oscura de la portada. Llama a la misma API que la
+  pantalla /registro de la app y, al terminar, pide confirmar el correo.
+-->
+<section id="prueba" aria-labelledby="prueba-titulo" class="px-2 pb-2 sm:px-4 sm:pb-4">
+  <div class="relative isolate overflow-hidden rounded-3xl bg-[linear-gradient(155deg,#2c2640_0%,#221f2c_45%,#1a1722_100%)] ring-1 ring-white/12">
+    <div aria-hidden="true" class="pointer-events-none absolute -bottom-56 -left-40 -z-10 h-[40rem] w-[40rem] rounded-full bg-[radial-gradient(closest-side,rgba(181,163,207,0.24),rgba(88,71,157,0.1)_55%,transparent)]"></div>
+    <Image src={logoWhite} alt="" aria-hidden="true" width={416} class="pointer-events-none absolute -left-24 bottom-0 -z-10 hidden h-auto w-[26rem] opacity-[0.05] lg:block" />
+
+    <div class="mx-auto grid max-w-7xl gap-12 px-5 py-16 sm:px-8 lg:grid-cols-12 lg:items-start lg:py-24">
+      <div class="lg:col-span-5">
+        <h2 id="prueba-titulo" class="font-display text-3xl font-semibold leading-tight tracking-tight text-panel-ink md:text-5xl">
+          Empieza hoy. <span class="text-accent-soft">En {TRIAL_DAYS} días sabrás si es para tu equipo.</span>
+        </h2>
+        <p class="mt-5 max-w-md text-lg leading-relaxed text-panel-ink-dim">
+          Crea tu espacio, invita a tu equipo y carga datos de ejemplo para recorrerlo. Todo el plan Profesional, sin tarjeta.
+        </p>
+        <ul class="mt-8 flex flex-col gap-3 text-panel-ink">
+          {
+            ["Tickets y Mantenimiento incluidos", "Tu propia dirección: tuempresa." + workspaceHost, "Sin compromiso: si no te convence, no pagas nada"].map((item) => (
+              <li class="flex items-start gap-3">
+                <svg viewBox="0 0 24 24" class="mt-0.5 h-5 w-5 shrink-0 text-accent-soft" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                {item}
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+
+      <div class="lg:col-span-6 lg:col-start-7">
+        <form
+          data-signup
+          data-api={API_URL}
+          novalidate
+          class="rounded-2xl border border-white/10 bg-white/[0.04] p-6 shadow-[0_24px_60px_-28px_rgba(0,0,0,0.7)] backdrop-blur sm:p-8"
+        >
+          <h3 class="font-display text-xl font-semibold text-panel-ink">Crea el espacio de tu empresa</h3>
+
+          <label for="signup-company" class={label}>Nombre de la empresa</label>
+          <input id="signup-company" name="companyName" autocomplete="organization" class={input} />
+          <p class="field-error" data-error="companyName"></p>
+
+          <label for="signup-slug" class={label}>Dirección de tu espacio</label>
+          <div class="flex items-center gap-2">
+            <input id="signup-slug" name="slug" spellcheck="false" autocapitalize="off" aria-describedby="signup-slug-help" class={`${input} font-mono`} />
+            <span class="mt-1.5 shrink-0 text-sm text-panel-ink-dim">.{workspaceHost}</span>
+          </div>
+          <p id="signup-slug-help" role="status" class="mt-1.5 text-xs text-panel-ink-dim" data-slug-help>Minúsculas, números y guiones.</p>
+
+          <div class="grid gap-x-4 sm:grid-cols-2">
+            <div>
+              <label for="signup-name" class={label}>Tu nombre</label>
+              <input id="signup-name" name="name" autocomplete="name" class={input} />
+              <p class="field-error" data-error="name"></p>
+            </div>
+            <div>
+              <label for="signup-email" class={label}>Tu correo de trabajo</label>
+              <input id="signup-email" name="email" type="email" autocomplete="email" class={input} />
+              <p class="field-error" data-error="email"></p>
+            </div>
+          </div>
+
+          <label for="signup-password" class={label}>Contraseña</label>
+          <input id="signup-password" name="password" type="password" autocomplete="new-password" class={input} aria-describedby="signup-password-help" />
+          <p id="signup-password-help" class="mt-1.5 text-xs text-panel-ink-dim" data-error="password" data-hint="Al menos 10 caracteres, combinando letras y números.">
+            Al menos 10 caracteres, combinando letras y números.
+          </p>
+
+          <p role="alert" class="mt-4 hidden rounded-lg border border-red/40 bg-red/15 px-3 py-2 text-sm font-medium text-panel-ink" data-form-error></p>
+
+          <button
+            type="submit"
+            data-track="Prueba gratis"
+            data-track-place="formulario"
+            class="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-lg bg-accent px-6 text-[0.9375rem] font-semibold text-white shadow-[0_8px_24px_-8px_rgba(88,71,157,0.8)] transition-colors hover:bg-accent-dim disabled:opacity-60"
+          >
+            Prueba {TRIAL_DAYS} días gratis
+          </button>
+          <p class="mt-3 text-center text-xs text-panel-ink-dim">Sin tarjeta. Te enviaremos un correo para confirmar tu cuenta.</p>
+        </form>
+
+        <div data-signup-done hidden class="rounded-2xl border border-white/10 bg-white/[0.04] p-8 text-center" tabindex="-1">
+          <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/25 text-accent-soft">
+            <svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-10 6L2 7" />
+            </svg>
+          </span>
+          <h3 class="mt-4 font-display text-xl font-semibold text-panel-ink">Revisa tu correo</h3>
+          <p class="mt-2 text-panel-ink-dim">
+            Te enviamos un enlace a <strong class="text-panel-ink" data-done-email></strong> para confirmar tu cuenta y abrir el espacio de
+            <span data-done-company></span>. Vence en 24 horas.
+          </p>
+          {
+            import.meta.env.DEV && (
+              <p class="mt-4 text-xs text-panel-ink-dim">
+                En desarrollo, los correos llegan a Mailpit:{" "}
+                <a href="http://localhost:8025" target="_blank" rel="noreferrer" class="font-medium text-accent-soft underline">
+                  localhost:8025
+                </a>
+              </p>
+            )
+          }
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .field-error {
+    margin-top: 0.375rem;
+    font-size: 0.75rem;
+    color: #ff8a8f;
+  }
+  .field-error:empty {
+    display: none;
+  }
+</style>
+
+<script>
+  import { signupInput, slugProblem, suggestSlug } from "@tekzaya/shared";
+
+  const form = document.querySelector<HTMLFormElement>("[data-signup]");
+
+  if (form) {
+    const api = form.dataset.api ?? "";
+    const done = document.querySelector<HTMLElement>("[data-signup-done]")!;
+    const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
+    const company = field("companyName");
+    const slug = field("slug");
+    const slugHelp = form.querySelector<HTMLElement>("[data-slug-help]")!;
+    const formError = form.querySelector<HTMLElement>("[data-form-error]")!;
+    const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    let slugEdited = false;
+    let slugTimer = 0;
+    let lastCheck = "";
+
+    const setSlugHelp = (text: string, tone: "dim" | "ok" | "bad") => {
+      slugHelp.textContent = text;
+      slugHelp.style.color = tone === "ok" ? "#6fd19a" : tone === "bad" ? "#ff8a8f" : "";
+    };
+
+    // Disponibilidad del subdominio en vivo, como en /registro.
+    const checkSlug = () => {
+      window.clearTimeout(slugTimer);
+      const value = slug.value.trim();
+      if (!value) return setSlugHelp("Minúsculas, números y guiones.", "dim");
+      const problem = slugProblem(value);
+      if (problem) return setSlugHelp(problem, "bad");
+      setSlugHelp("Comprobando…", "dim");
+      slugTimer = window.setTimeout(async () => {
+        lastCheck = value;
+        try {
+          const response = await fetch(`${api}/api/v1/public/slug-check?slug=${encodeURIComponent(value)}`);
+          const result = (await response.json()) as { slug: string; available: boolean; reason: string | null };
+          if (lastCheck !== slug.value.trim()) return;
+          setSlugHelp(result.available ? "Disponible" : (result.reason ?? "No disponible"), result.available ? "ok" : "bad");
+        } catch {
+          setSlugHelp("Minúsculas, números y guiones.", "dim");
+        }
+      }, 350);
+    };
+
+    company.addEventListener("input", () => {
+      if (!slugEdited) slug.value = suggestSlug(company.value);
+      checkSlug();
+    });
+    slug.addEventListener("input", () => {
+      slugEdited = true;
+      slug.value = slug.value.toLowerCase();
+      checkSlug();
+    });
+
+    const showErrors = (errors: Record<string, string>) => {
+      for (const element of form.querySelectorAll<HTMLElement>("[data-error]")) {
+        const name = element.dataset.error!;
+        const message = errors[name] ?? "";
+        element.textContent = message || element.dataset.hint || "";
+        element.style.color = message ? "#ff8a8f" : "";
+        field(name)?.setAttribute("aria-invalid", String(Boolean(message)));
+      }
+      if (errors["slug"]) setSlugHelp(errors["slug"], "bad");
+    };
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      formError.classList.add("hidden");
+      const parsed = signupInput.safeParse(Object.fromEntries(new FormData(form)));
+
+      if (!parsed.success) {
+        showErrors(Object.fromEntries(parsed.error.issues.map((issue) => [String(issue.path[0]), issue.message])));
+        form.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+        return;
+      }
+
+      showErrors({});
+      submit.disabled = true;
+      submit.textContent = "Creando tu espacio…";
+
+      try {
+        const response = await fetch(`${api}/api/v1/public/signup`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.data),
+        });
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as { error?: { message?: string; fields?: Record<string, string[]> } } | null;
+          const fields = Object.fromEntries(Object.entries(body?.error?.fields ?? {}).map(([key, messages]) => [key, messages[0] ?? ""]));
+          if (Object.keys(fields).length) showErrors(fields);
+          throw new Error(body?.error?.message ?? "No se pudo crear el espacio. Inténtalo de nuevo.");
+        }
+
+        done.querySelector("[data-done-email]")!.textContent = parsed.data.email;
+        done.querySelector("[data-done-company]")!.textContent = parsed.data.companyName;
+        form.hidden = true;
+        done.hidden = false;
+        done.focus();
+      } catch (error) {
+        formError.textContent = error instanceof Error && error.message !== "Failed to fetch" ? error.message : "No se pudo contactar con el servidor. Inténtalo de nuevo.";
+        formError.classList.remove("hidden");
+      } finally {
+        submit.disabled = false;
+        submit.textContent = submit.dataset.label ?? submit.textContent;
+      }
+    });
+
+    submit.dataset.label = submit.textContent?.trim() ?? "";
+  }
+</script>

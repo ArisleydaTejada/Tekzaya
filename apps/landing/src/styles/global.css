@@ -35,3 +35,39 @@ html {
     transition: none;
   }
 }
+
+/* Capturas por tema: cada imagen existe en claro y en oscuro (`ThemedPicture`). */
+:root:not([data-theme="dark"]) .only-dark,
+[data-theme="dark"] .only-light {
+  display: none;
+}
+
+/* Entrada de la portada: el texto, la captura y después las dos piezas sueltas. */
+@keyframes hero-in {
+  from {
+    opacity: 0;
+    translate: 0 24px;
+  }
+}
+
+.hero-enter {
+  animation: hero-in 0.7s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.hero-enter-1 {
+  animation-delay: 0.1s;
+}
+
+.hero-enter-2 {
+  animation-delay: 0.45s;
+}
+
+.hero-enter-3 {
+  animation-delay: 0.6s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-enter {
+    animation: none;
+  }
+}

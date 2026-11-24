@@ -40,9 +40,14 @@ import platformTenantsRoutes from "./platform/tenants.routes";
 export function createApp() {
   const app = express();
 
+  // La landing es otro origen y registra empresas sin sesión: solo /public, y
+  // sin credenciales. El CORS general no pasa por ahí: con un origen fijo, su
+  // cabecera pisaría la de la landing.
+  const publicCors = cors({ origin: [env.LANDING_ORIGIN, env.WEB_ORIGIN] });
   // El navegador llama por el proxy de Vite (mismo origen), pero CORS con
   // credenciales queda listo por si la web se sirve desde otro host.
-  app.use(cors({ origin: env.WEB_ORIGIN, credentials: true }));
+  const appCors = cors({ origin: env.WEB_ORIGIN, credentials: true });
+  app.use((req, res, next) => (req.path.startsWith("/api/v1/public/") ? publicCors : appCors)(req, res, next));
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 

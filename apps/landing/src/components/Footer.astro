@@ -1,6 +1,7 @@
 ---
 import { Image } from "astro:assets";
 import lockup from "../assets/logo/LogoTekzayaTextDark.png";
+import lockupWhite from "../assets/logo/LogoTekzayaTextWhite.png";
 import { CONTACT_EMAIL, LOGIN_URL, SIGNUP_URL } from "../lib/site";
 
 const COLUMNS = [
@@ -33,7 +34,8 @@ const COLUMNS = [
 <footer class="border-t border-[var(--content-border)]">
   <div class="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-[1.4fr_repeat(3,1fr)] lg:px-8">
     <div>
-      <Image src={lockup} alt="Tekzaya" class="h-7 w-auto" />
+      <Image src={lockup} alt="Tekzaya" class="only-light h-7 w-auto" />
+      <Image src={lockupWhite} alt="Tekzaya" class="only-dark h-7 w-auto" />
       <p class="mt-3 max-w-xs text-sm leading-relaxed text-[var(--content-ink-dim)]">
         Tickets y mantenimiento en una sola plataforma.
       </p>
