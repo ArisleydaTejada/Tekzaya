@@ -106,16 +106,9 @@ Tekzaya envía correos para **verificar el registro de una empresa**, **invitar 
 **Mailpit no viene en el repositorio: cada quien lo descarga.**
 
 1. Entra a <https://github.com/axllent/mailpit/releases/latest> y, en *Assets*, descarga el de tu sistema. En Windows es `mailpit-windows-amd64.zip`.
-2. Descomprímelo en `apps/utils/mailpit/`. La carpeta `apps/utils/` está en `.gitignore`, así que el ejecutable no se sube por error.
-3. Arráncalo en una terminal aparte y déjala abierta:
-
-   ```powershell
-   .\apps\utils\mailpit\mailpit.exe     # Windows (PowerShell)
-   ./apps/utils/mailpit/mailpit         # macOS / Linux
-   ```
-
-   Con Docker también sirve: `docker run -d -p 1025:1025 -p 8025:8025 axllent/mailpit`.
-4. Con `npm run dev` corriendo, los correos aparecen en **<http://localhost:8025>**.
+2. Descomprímelo en `apps/utils/` (el ejecutable queda en `apps/utils/mailpit.exe`; también sirve `apps/utils/mailpit/`). La carpeta `apps/utils/` está en `.gitignore`, así que el ejecutable no se sube por error.
+3. `npm run dev` lo arranca solo junto con lo demás. Si ya estaba corriendo (o lo levantaste con Docker: `docker run -d -p 1025:1025 -p 8025:8025 axllent/mailpit`), lo detecta y no abre otro.
+4. Los correos aparecen en **<http://localhost:8025>**.
 
 No hace falta configurar nada: `SMTP_URL` ya apunta a `smtp://localhost:1025`.
 
@@ -149,7 +142,7 @@ Necesita un `GOOGLE_CLIENT_ID` de Google Cloud Console. Sin él, el botón respo
 
 | Comando | Qué hace |
 |---|---|
-| `npm run dev` | API y web a la vez, con recarga en caliente |
+| `npm run dev` | API, web, consola, landing y Mailpit a la vez, con recarga en caliente; al arrancar muestra las direcciones y las cuentas de la semilla |
 | `npm run seed` | Rehace los datos de demostración |
 | `npm test` | Pruebas unitarias y de integración (Vitest + Supertest, contra MongoDB) |
 | `npm run test:e2e` | Los recorridos de la defensa y la auditoría de accesibilidad en Chromium (Playwright) |

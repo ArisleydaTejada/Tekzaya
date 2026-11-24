@@ -12,7 +12,9 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently -n api,web,consola,landing -c cyan,magenta,yellow,green \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:console\" \"npm:dev:landing\"",
+    "dev": "concurrently -n api,web,consola,landing,correo,info -c cyan,magenta,yellow,green,blue,white \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:console\" \"npm:dev:landing\" \"npm:dev:mail\" \"npm:dev:info\"",
+    "dev:mail": "node scripts/mailpit.mjs",
+    "dev:info": "node scripts/dev-info.mjs",
     "dev:api": "npm run dev --workspace @tekzaya/api",
     "dev:web": "npm run dev --workspace @tekzaya/web",
     "dev:console": "npm run dev --workspace @tekzaya/console",
