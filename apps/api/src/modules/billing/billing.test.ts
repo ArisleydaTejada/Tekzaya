@@ -9,6 +9,7 @@ import {
 } from "@tekzaya/shared";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Area } from "../../models/area.model";
 import { Subscription, SubscriptionEvent } from "../../models/billing.models";
 import { Notification } from "../../models/support.models";
 import { Tenant } from "../../models/tenant.model";
@@ -67,11 +68,8 @@ describe("sin plan asignado", () => {
 describe("técnicos", () => {
   beforeEach(async () => {
     await onPlan("basic");
-    // El fixture trae 7 personas que atienden; se dejan 4 para quedar bajo el tope de 5.
-    await User.updateMany(
-      { _id: { $in: [fixture.users.supRrhh.id, fixture.users.supVentas.id, fixture.users.employeeVentas.id] } },
-      { $set: { status: "disabled" } },
-    );
+    // El fixture trae 5 técnicos (las 2 supervisoras no cuentan); se dejan 4 para quedar bajo el tope de 5.
+    await User.updateMany({ _id: fixture.users.employeeVentas.id }, { $set: { status: "disabled" } });
   });
 
   it("el técnico n.º 6 en Básico → 402 limit_reached; los solicitantes no cuentan", async () => {
@@ -91,8 +89,12 @@ describe("técnicos", () => {
     const admin = await loginAs(fixture.users.admin.email);
     expect((await invite(admin, 5)).status).toBe(201);
 
-    const reactivate = await admin.patch(`/api/v1/users/${fixture.users.supVentas.id}`).send({ status: "active" });
+    const reactivate = await admin.patch(`/api/v1/users/${fixture.users.employeeVentas.id}`).send({ status: "active" });
     expect(reactivate.status).toBe(402);
+
+    // Quitarle la supervisión a alguien lo vuelve técnico.
+    const demote = await admin.patch(`/api/v1/users/${fixture.users.supIt.id}`).send({ isAreaSupervisor: false });
+    expect(demote.status).toBe(402);
 
     const requester = await invite(admin, 10, "requester");
     const promote = await admin.patch(`/api/v1/users/${requester.body.user.id}`).send({ role: "employee" });
@@ -100,7 +102,31 @@ describe("técnicos", () => {
 
     // Desactivar a uno libera su lugar.
     await admin.patch(`/api/v1/users/${fixture.users.agentIt.id}`).send({ status: "disabled" }).expect(200);
-    await admin.patch(`/api/v1/users/${fixture.users.supVentas.id}`).send({ status: "active" }).expect(200);
+    await admin.patch(`/api/v1/users/${fixture.users.employeeVentas.id}`).send({ status: "active" }).expect(200);
+  });
+
+  it("los supervisores no cuentan como técnicos, pero cada área admite uno en Básico", async () => {
+    const admin = await loginAs(fixture.users.admin.email);
+    expect((await invite(admin, 5)).status).toBe(201);
+    // Con los 5 técnicos ocupados, un supervisor todavía entra… en un área sin supervisor.
+    const area = await Area.create({ name: "Mantenimiento", color: "#123456" });
+    const supervisor = await admin
+      .post("/api/v1/users")
+      .send({ name: "Saúl Supervisor", email: "saul@example.com", areaId: String(area._id), role: "employee", isAreaSupervisor: true });
+    expect(supervisor.status).toBe(201);
+
+    // IT ya tiene a su supervisora: un segundo no cabe en Básico.
+    const second = await admin.patch(`/api/v1/users/${fixture.users.agentIt.id}`).send({ isAreaSupervisor: true });
+    expect(second.status).toBe(402);
+    expect(second.body.error.message).toContain("un supervisor por área");
+    const replace = await admin.put(`/api/v1/admin/areas/${String(fixture.areas.it)}/supervisors`).send({
+      userIds: [String(fixture.users.supIt.id), String(fixture.users.agentIt.id)],
+    });
+    expect(replace.status).toBe(402);
+
+    // En Empresa caben 3.
+    await onPlan("enterprise");
+    await admin.patch(`/api/v1/users/${fixture.users.agentIt.id}`).send({ isAreaSupervisor: true }).expect(200);
   });
 });
 
@@ -229,8 +255,8 @@ describe("cupo de IA", () => {
 
 describe("avisos al 80 % y al 100 %", () => {
   it("avisa a los administradores una sola vez por umbral", async () => {
-    // 7 técnicos de 9 (78 %): el 8.º cruza el 80 % y el 9.º llega al 100 %.
-    await onPlan("pro", { maxAgents: 9 });
+    // 5 técnicos de 7 (71 %): el 6.º cruza el 80 % y el 7.º llega al 100 %.
+    await onPlan("pro", { maxAgents: 7 });
     const admin = await loginAs(fixture.users.admin.email);
 
     await invite(admin, 1).expect(201);
@@ -252,7 +278,7 @@ describe("Plan y facturación", () => {
     expect(body.entitlements.planCode).toBe("basic");
     expect(body.subscription).toMatchObject({ planCode: "basic", status: "active" });
     expect(body.plans.map((p: { code: string }) => p.code)).toEqual(["basic", "pro", "enterprise"]);
-    expect(body.usage.find((row: { key: string }) => row.key === "agents")).toMatchObject({ used: 7, limit: 5 });
+    expect(body.usage.find((row: { key: string }) => row.key === "agents")).toMatchObject({ used: 5, limit: 5 });
     expect(body.billingMode).toBe("simulated");
 
     const supervisor = await loginAs(fixture.users.supIt.email);

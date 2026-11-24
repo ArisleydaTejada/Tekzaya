@@ -118,10 +118,17 @@ router.get("/areas/:id/workload", async (req, res) => {
   if (!isAdmin(actor) && !isAreaMember(actor, areaId)) {
     throw new AppError(403, "forbidden", "Solo puedes consultar la carga de tu área");
   }
-  if (!(await Area.exists({ _id: areaId }))) throw new AppError(404, "not_found", "Esa área no existe");
+  const area = await Area.findById(areaId).select("supervisorsAttend").lean();
+  if (!area) throw new AppError(404, "not_found", "Esa área no existe");
 
-  // Los solicitantes no atienden tickets: no entran en el reparto.
-  const members = await User.find({ areaId, status: "active", role: { $ne: "requester" } })
+  // Los solicitantes no atienden tickets: no entran en el reparto. Los
+  // supervisores, solo si el área lo permite.
+  const members = await User.find({
+    areaId,
+    status: "active",
+    role: { $ne: "requester" },
+    ...(area.supervisorsAttend === false ? { isAreaSupervisor: { $ne: true } } : {}),
+  })
     .select("name avatarUrl availability")
     .sort({ name: 1 })
     .lean();

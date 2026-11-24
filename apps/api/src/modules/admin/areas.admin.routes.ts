@@ -19,7 +19,7 @@ import { Area } from "../../models/area.model";
 import { Ticket } from "../../models/ticket.model";
 import { User } from "../../models/user.model";
 import { routeParam } from "../tickets/ticket.access";
-import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
+import { assertSupervisorsFit, assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 
 const router = Router();
 
@@ -60,6 +60,7 @@ async function listAdminAreas(): Promise<AdminArea[]> {
     color: area.color!,
     isActive: area.isActive !== false,
     receivesTickets: area.receivesTickets !== false,
+    supervisorsAttend: area.supervisorsAttend !== false,
     categories: (area.categories ?? []).map((category) => ({
       id: String(category._id),
       name: category.name!,
@@ -163,7 +164,7 @@ router.patch("/admin/areas/:id", validateBody(updateAreaInput), async (req, res)
     );
   }
 
-  for (const field of ["name", "description", "color", "isActive", "receivesTickets"] as const) {
+  for (const field of ["name", "description", "color", "isActive", "receivesTickets", "supervisorsAttend"] as const) {
     if (input[field] !== undefined) area.set(field, input[field]);
   }
   await area.save();
@@ -229,6 +230,17 @@ router.put("/admin/areas/:id/supervisors", validateBody(setSupervisorsInput), as
       throw new AppError(422, "validation_error", "Un solicitante no puede supervisar un área");
     }
   }
+
+  // Tope del plan, y lo que cambia en técnicos: quien deja de supervisar vuelve a
+  // ocupar un lugar de técnico; quien pasa a supervisar lo libera.
+  const wanted = new Set(input.userIds);
+  await assertSupervisorsFit(wanted.size);
+  const current = await User.find({ areaId: area._id, isAreaSupervisor: true, status: { $ne: "disabled" } })
+    .select("_id")
+    .lean();
+  const demoted = current.filter((user) => !wanted.has(String(user._id))).length;
+  const promoted = [...wanted].filter((id) => !current.some((user) => String(user._id) === id)).length;
+  if (demoted > promoted) await assertWithinLimit("agents", demoted - promoted);
 
   // Sustitución completa: quien no está en la lista deja de supervisar.
   await User.updateMany({ areaId: area._id }, { $set: { isAreaSupervisor: false } });

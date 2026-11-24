@@ -21,6 +21,8 @@ const limitsSchema = new Schema(
     maxAreas: { type: Number, default: null },
     maxAssets: { type: Number, default: null },
     maxPreventivePlans: { type: Number, default: null },
+    // Sin valor por omisión: un plan guardado antes del campo toma el del catálogo.
+    maxSupervisorsPerArea: { type: Number },
     storageGb: { type: Number, default: null },
     storageGbPerAgent: { type: Number, default: 0 },
     aiActionsPerMonth: { type: Number, default: null },

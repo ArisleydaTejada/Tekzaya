@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sentMail } from "../../mail/mailer";
 import { Invoice, Subscription, SubscriptionEvent } from "../../models/billing.models";
 import { Tenant } from "../../models/tenant.model";
+import { User } from "../../models/user.model";
 import { seedPlans } from "../../seed/plans";
 import { app, connect, disconnect, loginAs, resetDatabase, type Fixture } from "../../test/fixtures";
 import { invalidateTenantCache } from "../../tenancy/resolveTenant";
@@ -84,6 +85,10 @@ async function tenant() {
   invalidateTenantCache();
   return (await Tenant.findById(fixture.tenantId).lean())!;
 }
+
+/** El fixture tiene 5 técnicos (las supervisoras no cuentan): con uno más, el Básico se queda corto. */
+const sixthAgent = () =>
+  User.create({ name: "Sexto Técnico", email: "sexto@example.com", areaId: fixture.areas.it, role: "employee", status: "active" });
 
 const newTicket = (agent: request.Agent) =>
   agent.post("/api/v1/tickets").send({
@@ -211,7 +216,8 @@ describe("precio fijo por plan y cambios con prorrateo (§7.4, paso 4)", () => {
     const agent = await admin();
     await buy(agent, CARDS.ok);
 
-    // El fixture tiene 7 técnicos: en Básico (máximo 5) sobran.
+    await sixthAgent();
+    // 6 técnicos: en Básico (máximo 5) sobran.
     const quote = await agent.post("/api/v1/billing/quote").send({ planCode: "basic", interval: "month" }).expect(200);
     expect(quote.body.total).toBe(0);
     expect(quote.body.creditAfter).toBeGreaterThan(0);
@@ -234,7 +240,8 @@ describe("precio fijo por plan y cambios con prorrateo (§7.4, paso 4)", () => {
   it("si al terminar el plazo sigue por encima del plan, queda en solo lectura hasta ajustarse", async () => {
     const agent = await admin();
     await buy(agent, CARDS.ok);
-    // 7 técnicos; el Básico permite 5.
+    await sixthAgent();
+    // 6 técnicos; el Básico permite 5.
     await agent.post("/api/v1/billing/checkout").send({ planCode: "basic", interval: "month" }).expect(201);
     const during = await agent.get("/api/v1/me").expect(200);
     expect(during.body.billing.downgradeGraceUntil).toBeTruthy();
@@ -261,10 +268,8 @@ describe("precio fijo por plan y cambios con prorrateo (§7.4, paso 4)", () => {
     // Lo que reduce el uso solo lo hace el administrador.
     expect((await employee.patch(`/api/v1/users/${String(fixture.users.supRrhh.id)}`).send({ status: "disabled" })).status).toBe(403);
 
-    // El administrador desactiva a dos personas y la cuenta vuelve sola.
-    for (const user of [fixture.users.supRrhh, fixture.users.supVentas]) {
-      await agent.patch(`/api/v1/users/${String(user.id)}`).send({ status: "disabled" }).expect(200);
-    }
+    // El administrador desactiva a una persona y la cuenta vuelve sola.
+    await agent.patch(`/api/v1/users/${String(fixture.users.supRrhh.id)}`).send({ status: "disabled" }).expect(200);
     const back = await agent.get("/api/v1/me").expect(200);
     expect(back.body.billing.overLimitSince).toBeNull();
     expect((await tenant()).overLimitSince).toBeUndefined();
@@ -272,7 +277,8 @@ describe("precio fijo por plan y cambios con prorrateo (§7.4, paso 4)", () => {
   });
 
   it("una empresa que ya está por encima de su plan sin haber bajado recibe el mismo plazo", async () => {
-    // Como la Beta del seed: asignada directamente al Básico con 7 técnicos.
+    // Como la Beta del seed: asignada directamente al Básico con más técnicos de los que admite.
+    await sixthAgent();
     await assignPlan(fixture.tenantId, "basic");
     invalidateTenantCache();
     const agent = await admin();
@@ -289,6 +295,7 @@ describe("precio fijo por plan y cambios con prorrateo (§7.4, paso 4)", () => {
   });
 
   it("mejorar el plan también levanta el bloqueo", async () => {
+    await sixthAgent();
     const agent = await admin();
     await buy(agent, CARDS.ok);
     await agent.post("/api/v1/billing/checkout").send({ planCode: "basic", interval: "month" }).expect(201);

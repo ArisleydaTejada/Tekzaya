@@ -18,6 +18,8 @@ const areaSchema = new Schema(
     isActive: { type: Boolean, default: true },
     // Las áreas anteriores al campo no lo tienen: se leen como `true`.
     receivesTickets: { type: Boolean, default: true },
+    // Si sus supervisores también toman tickets. Las áreas anteriores al campo, sí.
+    supervisorsAttend: { type: Boolean, default: true },
     categories: { type: [categorySchema], default: [] },
   },
   { timestamps: true },

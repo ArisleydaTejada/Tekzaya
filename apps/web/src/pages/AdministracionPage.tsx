@@ -7,6 +7,7 @@ import {
   ROLE_OUTSIDE_SERVICE_AREA,
   roleFitsArea,
   roleLabelOf,
+  supervisorsPerArea,
   type AccessLink,
   type AdminArea,
   type AiStatus,
@@ -22,6 +23,7 @@ import { notify } from "../lib/notify";
 import { Fragment, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { useEntitlements } from "../auth/plan";
 import { Avatar } from "../components/Avatar";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
@@ -1170,6 +1172,9 @@ function AreaModal({
   const [description, setDescription] = useState(area?.description ?? "");
   const [color, setColor] = useState(area?.color ?? "#7c8cae");
   const [receivesTickets, setReceivesTickets] = useState(area?.receivesTickets ?? true);
+  const [supervisorsAttend, setSupervisorsAttend] = useState(area?.supervisorsAttend ?? true);
+  // Supervisores por área del plan (1 en Básico y Profesional, 3 en Empresa); `null` = sin tope.
+  const supervisorLimit = supervisorsPerArea(useEntitlements());
 
   const [supervisors, setSupervisors] = useState<string[]>(
     area?.supervisors.map((person) => person.id) ?? [],
@@ -1187,7 +1192,7 @@ function AreaModal({
   const save = useMutation({
     mutationFn: async () => {
       const items = area
-        ? await updateArea(area.id, { name, description, color, receivesTickets })
+        ? await updateArea(area.id, { name, description, color, receivesTickets, supervisorsAttend })
         : await createArea({ name, description, color, receivesTickets, categories: [] });
 
       // Los supervisores se guardan aparte porque tocan la tabla de personas.
@@ -1287,6 +1292,12 @@ function AreaModal({
             <label className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
               Supervisores del área
             </label>
+            <p className="mb-1.5 text-xs text-[var(--content-ink-dim)]">
+              No cuentan como técnicos del plan.{" "}
+              {supervisorLimit === null
+                ? "Tu plan no limita cuántos hay por área."
+                : `Tu plan permite ${supervisorLimit === 1 ? "uno" : `hasta ${supervisorLimit}`} por área.`}
+            </p>
             {agents.length === 0 ? (
               <p className="text-xs text-[var(--content-ink-dim)]">
                 El área todavía no tiene personas activas que atiendan tickets.
@@ -1299,6 +1310,11 @@ function AreaModal({
                       <input
                         type="checkbox"
                         checked={supervisors.includes(member.id)}
+                        disabled={
+                          !supervisors.includes(member.id) &&
+                          supervisorLimit !== null &&
+                          supervisors.length >= supervisorLimit
+                        }
                         onChange={(event) =>
                           setSupervisors((current) =>
                             event.target.checked
@@ -1314,6 +1330,21 @@ function AreaModal({
                 ))}
               </ul>
             )}
+            <label className="mt-3 flex items-start gap-2 text-sm text-[var(--content-ink)]">
+              <input
+                type="checkbox"
+                checked={supervisorsAttend}
+                onChange={(event) => setSupervisorsAttend(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-accent"
+              />
+              <span>
+                Los supervisores también atienden tickets
+                <span className="block text-xs text-[var(--content-ink-dim)]">
+                  Si no lo marcas, supervisan y reparten el trabajo, pero no toman tickets ni se les
+                  pueden asignar.
+                </span>
+              </span>
+            </label>
           </div>
         )}
       </div>

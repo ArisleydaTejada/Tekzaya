@@ -1,4 +1,5 @@
 import {
+  supervisorsPerArea,
   FEATURE_NOT_IN_PLAN,
   formatCount,
   GB,
@@ -10,6 +11,7 @@ import {
   type PlanFeature,
 } from "@tekzaya/shared";
 import type { RequestHandler } from "express";
+import type { Types } from "mongoose";
 import { AppError } from "../../middleware/errors";
 import { UsageCounter } from "../../models/billing.models";
 import { User } from "../../models/user.model";
@@ -72,6 +74,32 @@ export async function assertWithinLimit(key: LimitKey, adding = 1): Promise<void
     402,
     LIMIT_REACHED,
     `Tu plan ${ent.planName} permite hasta ${describeLimit(key, limit)}. Mejora tu plan para agregar más.`,
+  );
+}
+
+/**
+ * Que el área admita otro supervisor (1 en Básico y Profesional, 3 en Empresa).
+ * `excludeUserId` es quien se está editando, para no contarlo dos veces.
+ */
+export async function assertSupervisorSlot(areaId: string | Types.ObjectId, excludeUserId?: string | Types.ObjectId): Promise<void> {
+  const current = await User.countDocuments({
+    areaId,
+    isAreaSupervisor: true,
+    status: { $ne: "disabled" },
+    ...(excludeUserId ? { _id: { $ne: excludeUserId } } : {}),
+  });
+  await assertSupervisorsFit(current + 1);
+}
+
+/** Que un área con `total` supervisores quepa en el plan. */
+export async function assertSupervisorsFit(total: number): Promise<void> {
+  const ent = await currentEntitlements();
+  const limit = supervisorsPerArea(ent);
+  if (limit === null || total <= limit) return;
+  throw new AppError(
+    402,
+    LIMIT_REACHED,
+    `Tu plan ${ent.planName} permite ${limit === 1 ? "un supervisor" : `hasta ${limit} supervisores`} por área. Mejora tu plan para agregar más.`,
   );
 }
 

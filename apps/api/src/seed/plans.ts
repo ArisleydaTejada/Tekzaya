@@ -26,6 +26,20 @@ export async function seedPlans({ overwrite = env.NODE_ENV === "test" } = {}): P
   invalidatePlanCache();
 }
 
+/**
+ * Completa en los planes guardados los límites añadidos después, con el valor
+ * del catálogo, sin tocar lo que la consola ya editó. Va al arrancar la API.
+ */
+export async function backfillPlanLimits(): Promise<void> {
+  for (const definition of PLAN_CATALOG) {
+    await Plan.updateOne(
+      { code: definition.code, "limits.maxSupervisorsPerArea": { $exists: false } },
+      { $set: { "limits.maxSupervisorsPerArea": definition.limits.maxSupervisorsPerArea ?? 1 } },
+    );
+  }
+  invalidatePlanCache();
+}
+
 // `npm run seed:plans [-- --overwrite]`
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   await mongoose.connect(env.MONGODB_URI);

@@ -41,6 +41,8 @@ const FINAL: readonly TicketStatus[] = ["resolved", "closed", "cancelled", "merg
 export interface Hydration {
   users: Map<string, UserSummary>;
   areas: Map<string, { id: string; name: string; color: string }>;
+  /** Áreas cuyos supervisores no toman tickets (`supervisorsAttend: false`). */
+  supervisorsDontAttend: Set<string>;
   categories: Map<string, string>;
   /**
    * La jornada y el plazo de abandono, leídos una vez por página. Son ajustes
@@ -104,7 +106,7 @@ export async function hydrate(tickets: LeanTicket[]): Promise<Hydration> {
       .select("name avatarUrl areaId availability")
       .lean(),
     Area.find({ _id: { $in: [...areaIds] } })
-      .select("name color categories")
+      .select("name color categories supervisorsAttend")
       .lean(),
     getSettings(),
   ]);
@@ -112,12 +114,14 @@ export async function hydrate(tickets: LeanTicket[]): Promise<Hydration> {
   const hydration: Hydration = {
     users: new Map(),
     areas: new Map(),
+    supervisorsDontAttend: new Set(),
     categories: new Map(),
     calendar: { hours: settings.businessHours, holidays: settings.holidays },
     onHoldAutoCloseDays: settings.onHoldAutoCloseDays,
   };
   for (const user of users) hydration.users.set(String(user._id), summaryOf(user));
   for (const area of areas) {
+    if (area.supervisorsAttend === false) hydration.supervisorsDontAttend.add(String(area._id));
     hydration.areas.set(String(area._id), {
       id: String(area._id),
       name: area.name ?? "Área",
@@ -246,8 +250,10 @@ export function toListItem(ticket: LeanTicket, h: Hydration, actor?: Actor): Tic
 function permissionsOf(
   actor: Actor,
   ticket: LeanTicket,
+  h: Hydration,
 ): Omit<TicketDetail["permissions"], "linkAsset" | "createWorkOrder"> {
   const ref = refOf(ticket);
+  const supervisorsAttend = !h.supervisorsDontAttend.has(ref.areaId);
   return {
     viewInternalNotes: canReadInternalNotes(actor, ref),
     replyPublicly: canReplyPublicly(actor, ref),
@@ -256,7 +262,7 @@ function permissionsOf(
     changeCategory: canChangeCategory(actor, ref),
     changePriority: canChangePriority(actor, ref),
     manageAssignees: canManageAssignees(actor, ref),
-    selfAssign: canSelfAssign(actor, ref),
+    selfAssign: canSelfAssign(actor, ref, { supervisorsAttend }),
     cancel: canCancel(actor, ref),
     transfer: canTransfer(actor, ref),
     // Fusionar exige dos tickets; aquí solo se sabe del principal, así que se
@@ -279,7 +285,7 @@ export async function toDetail(
   const sla = ticket["sla"] ?? {};
   // El equipo afectado y sus OT (plan A2) traen sus propios dos permisos.
   const { linkAsset, createWorkOrder, ...maintenance } = await maintenanceOfTicket(ticket, actor);
-  const permissions = { ...permissionsOf(actor, ticket), linkAsset, createWorkOrder };
+  const permissions = { ...permissionsOf(actor, ticket, h), linkAsset, createWorkOrder };
 
   // Los tickets enlazados se resuelven aquí y no en el listado: solo el detalle
   // muestra "fusionado con TK-…".

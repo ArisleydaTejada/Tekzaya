@@ -20,12 +20,22 @@ import { currentEntitlements } from "./entitlements";
  */
 
 /**
- * Técnico = quien no es solicitante y no está desactivado. Una invitación
- * pendiente ya ocupa su lugar: si no, se podría invitar a cualquier número de
- * personas y pasar el límite cuando aceptaran. Los administradores cuentan:
- * también atienden. Los solicitantes son ilimitados.
+ * Técnico = quien no es solicitante, ni supervisor de área, y no está
+ * desactivado. Una invitación pendiente ya ocupa su lugar: si no, se podría
+ * invitar a cualquier número de personas y pasar el límite cuando aceptaran.
+ * Los administradores cuentan: también atienden. Los solicitantes son
+ * ilimitados, y los supervisores tienen su propio tope por área.
  */
-export const AGENT_FILTER = { role: { $ne: "requester" }, status: { $ne: "disabled" } } as const;
+export const AGENT_FILTER = {
+  role: { $ne: "requester" },
+  status: { $ne: "disabled" },
+  isAreaSupervisor: { $ne: true },
+} as const;
+
+/** Si una persona ocupa un lugar de técnico (la misma regla que `AGENT_FILTER`). */
+export function occupiesAgentSeat(user: { role?: string | null; status?: string | null; isAreaSupervisor?: boolean | null }): boolean {
+  return user.role !== "requester" && user.status !== "disabled" && user.isAreaSupervisor !== true;
+}
 
 /** Mes del contador de consumo: `2026-11`. */
 export function currentPeriod(now = new Date()): string {

@@ -8,6 +8,7 @@ import {
   canReadInternalNotes,
   canReplyPublicly,
   canSelfAssign,
+  isAreaMember,
   canWriteInternalNote,
   computeTicketSla,
   createMessageInput,
@@ -497,6 +498,12 @@ async function saveAssignees(
   broadcastTicket(ticket);
 }
 
+/** Si los supervisores del área toman tickets (las áreas antiguas, sí). */
+async function supervisorsAttend(areaId: unknown): Promise<boolean> {
+  const area = await Area.findById(areaId).select("supervisorsAttend").lean();
+  return area?.supervisorsAttend !== false;
+}
+
 router.put("/tickets/:id/assignees", validateBody(setAssigneesInput), async (req, res) => {
   const actor = res.locals.actor;
   const input = req.body as SetAssigneesInput;
@@ -515,6 +522,16 @@ router.put("/tickets/:id/assignees", validateBody(setAssigneesInput), async (req
     });
     if (members !== unique.length) {
       throw new AppError(422, "validation_error", "Solo puedes asignar a personas activas del área");
+    }
+
+    // El supervisor solo atiende si su área lo permite; quien ya estaba asignado se queda.
+    const before = new Set((ticket.get("assigneeIds") as unknown[]).map(String));
+    const incoming = unique.filter((id) => !before.has(id));
+    if (incoming.length && !(await supervisorsAttend(ticket.get("areaId")))) {
+      const supervisor = await User.findOne({ _id: { $in: incoming }, isAreaSupervisor: true }).select("name").lean();
+      if (supervisor) {
+        throw new AppError(422, "validation_error", `${supervisor.name} supervisa el área, y en esta área los supervisores no atienden tickets`);
+      }
     }
 
     // Solo cuentan los que llegan nuevos: quien ya era responsable antes de
@@ -542,8 +559,14 @@ router.post("/tickets/:id/take", async (req, res) => {
   const ticket = await loadVisibleTicket(routeParam(req.params["id"]), actor);
   const ref = refOf(plainOf(ticket));
 
-  if (!canSelfAssign(actor, ref)) {
-    throw new AppError(403, "forbidden", "Solo el área que atiende el ticket puede tomarlo");
+  if (!canSelfAssign(actor, ref, { supervisorsAttend: await supervisorsAttend(ref.areaId) })) {
+    throw new AppError(
+      403,
+      "forbidden",
+      actor.isAreaSupervisor && isAreaMember(actor, ref.areaId)
+        ? "En esta área los supervisores no atienden tickets"
+        : "Solo el área que atiende el ticket puede tomarlo",
+    );
   }
   if (FINAL_TICKET_STATUSES.includes(ref.status as never)) {
     throw new AppError(409, "invalid_transition", "Este ticket ya está cerrado");

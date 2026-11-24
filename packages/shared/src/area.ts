@@ -80,6 +80,8 @@ export const adminArea = area.extend({
   memberCount: z.number().int().min(0),
   /** Miembros que pueden atender tickets: todos menos los solicitantes. */
   agentCount: z.number().int().min(0),
+  /** Si los supervisores también toman tickets y se les pueden asignar. */
+  supervisorsAttend: z.boolean(),
   activeTickets: z.number().int().min(0),
 });
 export type AdminArea = z.infer<typeof adminArea>;
@@ -93,6 +95,7 @@ export const updateAreaInput = z.object({
     .optional(),
   isActive: z.boolean().optional(),
   receivesTickets: z.boolean().optional(),
+  supervisorsAttend: z.boolean().optional(),
 });
 export type UpdateAreaInput = z.infer<typeof updateAreaInput>;
 

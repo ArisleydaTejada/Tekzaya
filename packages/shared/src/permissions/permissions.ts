@@ -123,8 +123,18 @@ export function canManageAssignees(actor: Actor, ticket: TicketRef): boolean {
   return isSupervisorOf(actor, ticket.areaId);
 }
 
-export function canSelfAssign(actor: Actor, ticket: TicketRef): boolean {
-  return isAdmin(actor) || isAreaMember(actor, ticket.areaId);
+/**
+ * Tomar el ticket. El supervisor del área solo atiende si el área lo permite
+ * (`supervisorsAttend`); sin el dato, como siempre: sí.
+ */
+export function canSelfAssign(
+  actor: Actor,
+  ticket: TicketRef,
+  area: { supervisorsAttend?: boolean } = {},
+): boolean {
+  if (isAdmin(actor)) return true;
+  if (actor.isAreaSupervisor && area.supervisorsAttend === false) return false;
+  return isAreaMember(actor, ticket.areaId);
 }
 
 export function canChangePriority(actor: Actor, ticket: TicketRef): boolean {

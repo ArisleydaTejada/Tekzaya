@@ -23,7 +23,8 @@ import { User } from "../../models/user.model";
 import { notify, supervisorsOf } from "../notifications/notifications.service";
 import { routeParam, type TicketDoc } from "../tickets/ticket.access";
 import { applyStatusChange, recordSystemEvent } from "../tickets/ticket.lifecycle";
-import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
+import { assertSupervisorSlot, assertWithinLimit, checkLimitAlerts } from "../billing/guard";
+import { occupiesAgentSeat } from "../billing/usage";
 import { issueAccessLink, sendAccessLinkMail } from "./accessLinks.service";
 
 const router = Router();
@@ -142,9 +143,11 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
     throw new AppError(422, "role_outside_service_area", ROLE_OUTSIDE_SERVICE_AREA);
   }
 
-  // Los solicitantes son ilimitados; quien atiende ocupa un lugar del plan.
-  const isAgent = input.role !== "requester";
+  // Los solicitantes son ilimitados; quien atiende ocupa un lugar del plan, y el
+  // supervisor, uno de los supervisores que admite el área.
+  const isAgent = occupiesAgentSeat({ role: input.role, isAreaSupervisor: input.isAreaSupervisor });
   if (isAgent) await assertWithinLimit("agents");
+  if (input.isAreaSupervisor && input.role !== "requester") await assertSupervisorSlot(input.areaId);
 
   // Nace "invitada" y sin contraseña: la elige la persona al abrir el enlace, así
   // que el administrador nunca conoce la contraseña de nadie (spec §10.4).
@@ -248,8 +251,11 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
   if (!user) throw new AppError(404, "not_found", "Esa persona no existe");
 
   assertMayGrant(actor, input, { role: user.get("role") });
-  const occupiesSeat = () => user.get("role") !== "requester" && user.get("status") !== "disabled";
+  const occupiesSeat = () =>
+    occupiesAgentSeat({ role: user.get("role"), status: user.get("status"), isAreaSupervisor: user.get("isAreaSupervisor") });
+  const supervises = () => user.get("isAreaSupervisor") === true && user.get("status") !== "disabled";
   const wasAgent = occupiesSeat();
+  const supervisedArea = supervises() ? String(user.get("areaId")) : null;
 
   // Quedarse sin administrador deja el sistema sin quien lo administre, y no hay
   // forma de recuperarlo desde la propia aplicación.
@@ -344,9 +350,14 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
     }
   }
 
-  // Reactivar a alguien o sacarlo de solicitante le vuelve a dar un lugar de técnico.
+  // Reactivar a alguien, sacarlo de solicitante o quitarle la supervisión le
+  // vuelve a dar un lugar de técnico.
   const becomesAgent = !wasAgent && occupiesSeat();
   if (becomesAgent) await assertWithinLimit("agents");
+  // Pasar a supervisar un área (o reactivar a quien la supervisaba) ocupa uno de sus lugares.
+  if (supervises() && supervisedArea !== String(user.get("areaId"))) {
+    await assertSupervisorSlot(user.get("areaId") as Types.ObjectId, user._id);
+  }
 
   await user.save();
   if (becomesAgent) await checkLimitAlerts("agents");

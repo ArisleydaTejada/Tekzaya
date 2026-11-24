@@ -19,6 +19,11 @@ export const planLimits = z.object({
   maxAreas: z.number().int().min(0).nullable(),
   maxAssets: z.number().int().min(0).nullable(),
   maxPreventivePlans: z.number().int().min(0).nullable(),
+  /**
+   * Supervisores por área. No cuentan como técnicos. Opcional porque los planes
+   * guardados antes del campo no lo tienen: `resolveEntitlements` lo completa.
+   */
+  maxSupervisorsPerArea: z.number().int().min(1).nullable().optional(),
   /** Almacenamiento de adjuntos por empresa, en GB. */
   storageGb: z.number().min(0).nullable(),
   /** GB que suma cada técnico al almacenamiento de la empresa. */
@@ -89,6 +94,7 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
       maxAreas: 2,
       maxAssets: 100,
       maxPreventivePlans: 10,
+      maxSupervisorsPerArea: 1,
       storageGb: 5,
       storageGbPerAgent: 0,
       aiActionsPerMonth: 0,
@@ -121,6 +127,7 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
       maxAreas: null,
       maxAssets: 2000,
       maxPreventivePlans: null,
+      maxSupervisorsPerArea: 1,
       storageGb: 50,
       storageGbPerAgent: 2,
       aiActionsPerMonth: 500,
@@ -153,6 +160,7 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
       maxAreas: null,
       maxAssets: null,
       maxPreventivePlans: null,
+      maxSupervisorsPerArea: 3,
       storageGb: 1024,
       storageGbPerAgent: 0,
       aiActionsPerMonth: 5000,
@@ -213,6 +221,7 @@ export const UNLIMITED_ENTITLEMENTS: Entitlements = {
     maxAreas: null,
     maxAssets: null,
     maxPreventivePlans: null,
+    maxSupervisorsPerArea: null,
     storageGb: null,
     storageGbPerAgent: 0,
     aiActionsPerMonth: null,
@@ -224,6 +233,16 @@ export const UNLIMITED_ENTITLEMENTS: Entitlements = {
 export const limitsOverride = planLimits.partial().extend({ features: planFeatures.partial().optional() });
 export type LimitsOverride = z.infer<typeof limitsOverride>;
 
+/** El del catálogo, para los planes guardados antes de que existiera el límite. */
+function defaultSupervisorsPerArea(code: string): number {
+  return PLAN_CATALOG.find((plan) => plan.code === code)?.limits.maxSupervisorsPerArea ?? 1;
+}
+
+/** Cuántos supervisores admite cada área; `null` = sin límite. */
+export function supervisorsPerArea(ent: Pick<Entitlements, "limits">): number | null {
+  return ent.limits.maxSupervisorsPerArea === undefined ? 1 : ent.limits.maxSupervisorsPerArea;
+}
+
 /** Une el plan con las excepciones pactadas a mano (`Tenant.limitsOverride`). */
 export function resolveEntitlements(
   plan: Pick<PlanDefinition, "code" | "name" | "limits" | "features"> | null,
@@ -232,6 +251,8 @@ export function resolveEntitlements(
   if (!plan) return UNLIMITED_ENTITLEMENTS;
   const { features: featureOverride, ...limitOverride } = override ?? {};
   const limits = { ...plan.limits };
+  // `null` es «sin límite»: solo se completa lo que falta.
+  if (limits.maxSupervisorsPerArea === undefined) limits.maxSupervisorsPerArea = defaultSupervisorsPerArea(plan.code);
   for (const [key, value] of Object.entries(limitOverride)) {
     if (value !== undefined) (limits as Record<string, unknown>)[key] = value;
   }

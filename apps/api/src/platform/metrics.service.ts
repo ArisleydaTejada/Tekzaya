@@ -123,7 +123,7 @@ export async function computeKpis(now = new Date()): Promise<PlatformKpis> {
   const [trialing, trialsEndingThisWeek, agents, requesters, activeUsers30] = await Promise.all([
     Tenant.countDocuments({ status: "trialing", deletedAt: null }),
     Tenant.countDocuments({ status: "trialing", deletedAt: null, trialEndsAt: { $gte: now, $lte: weekAhead } }),
-    User.countDocuments({ role: { $ne: "requester" }, status: { $ne: "disabled" } }),
+    User.countDocuments({ role: { $ne: "requester" }, status: { $ne: "disabled" }, isAreaSupervisor: { $ne: true } }),
     User.countDocuments({ role: "requester", status: { $ne: "disabled" } }),
     User.countDocuments({ status: "active", lastLoginAt: { $gte: new Date(now.getTime() - 30 * DAY_MS) } }),
   ]);
