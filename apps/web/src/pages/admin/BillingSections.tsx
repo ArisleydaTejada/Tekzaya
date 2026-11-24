@@ -149,7 +149,7 @@ export function SubscriptionSection({ account }: { account: BillingAccount }) {
       </h2>
       <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
         <div>
-          <dt className="text-xs text-[var(--content-ink-dim)]">Tarjeta de prueba</dt>
+          <dt className="text-xs text-[var(--content-ink-dim)]">Tarjeta</dt>
           <dd className="font-medium text-[var(--content-ink)]">{sub.paymentMethod ? cardLabel(sub.paymentMethod) : "Sin tarjeta"}</dd>
         </div>
         <div>

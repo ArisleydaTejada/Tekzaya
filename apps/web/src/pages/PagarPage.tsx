@@ -1,11 +1,15 @@
 import {
   BILLING_INTERVALS,
   CARD_BRAND_LABELS,
+  cvcLengthOf,
+  detectCardBrand,
   digitsOnly,
   findTestCard,
   formatCardNumber,
+  formatExpiry,
   formatUsd,
-  NOT_A_TEST_CARD,
+  INVALID_CARD,
+  luhnValid,
   PLAN_CODES,
   TEST_CARDS,
   type BillingInterval,
@@ -62,12 +66,14 @@ interface CardValidation {
 function validate(form: CardForm): CardValidation {
   const errors: CardErrors = {};
 
-  if (!findTestCard(form.number)) errors.number = NOT_A_TEST_CARD;
+  if (!findTestCard(form.number) && !luhnValid(form.number)) errors.number = INVALID_CARD;
   const expiry = parseExpiry(form.expiry);
 
   if (!expiry || expiry.expMonth < 1 || expiry.expMonth > 12) errors.expiry = "Escribe el vencimiento como MM/AA";
 
-  if (!/^\d{3}$/.test(form.cvc.trim())) errors.cvc = "El CVC tiene 3 dígitos";
+  const cvcLength = cvcLengthOf(form.number);
+  const cvc = form.cvc.trim();
+  if (cvc.length !== cvcLength || digitsOnly(cvc) !== cvc) errors.cvc = `El CVC tiene ${cvcLength} dígitos`;
 
   if (!form.name.trim()) errors.name = "Escribe el nombre que figura en la tarjeta";
 
@@ -102,7 +108,7 @@ export default function PagarPage() {
       </Link>
       <PageHeader
         title={invoiceNumber ? `Pagar la factura ${invoiceNumber}` : "Pago"}
-        subtitle="Pasarela simulada: elige una de las tarjetas de prueba."
+        subtitle="Pasarela simulada: usa tu tarjeta o una de las de prueba."
       />
       <p
         role="note"
@@ -358,8 +364,18 @@ function PaymentForm({
     "aria-invalid": Boolean(errors[key]),
     "aria-describedby": errors[key] ? `card-${key}-error` : undefined,
     onChange: (event: { target: { value: string } }) => {
-      const value = key === "number" ? formatCardNumber(event.target.value) : event.target.value;
-      setForm((prev) => ({ ...prev, [key]: value }));
+      const raw = event.target.value;
+      setForm((prev) => ({
+        ...prev,
+        [key]:
+          key === "number"
+            ? formatCardNumber(raw)
+            : key === "expiry"
+              ? formatExpiry(raw, prev.expiry)
+              : key === "cvc"
+                ? digitsOnly(raw).slice(0, cvcLengthOf(prev.number))
+                : raw,
+      }));
     },
   });
 
@@ -392,7 +408,7 @@ function PaymentForm({
             </label>
             <label className="flex items-center gap-2">
               <input type="radio" name="card-source" checked={!useSaved} onChange={() => setUseSaved(false)} />
-              Otra tarjeta de prueba
+              Otra tarjeta
             </label>
           </fieldset>
         )}
@@ -400,8 +416,11 @@ function PaymentForm({
         {!withSaved && (
           <div className="grid grid-cols-2 gap-x-3">
             <div className="col-span-2">
-              <label htmlFor="card-number" className={LABEL_CLASS}>
+              <label htmlFor="card-number" className={`${LABEL_CLASS} flex items-center justify-between`}>
                 Número de la tarjeta
+                {digitsOnly(form.number).length >= 2 && (
+                  <span className="text-xs font-normal text-[var(--content-ink-dim)]">{CARD_BRAND_LABELS[detectCardBrand(form.number)]}</span>
+                )}
               </label>
               <input
                 id="card-number"
@@ -417,14 +436,22 @@ function PaymentForm({
               <label htmlFor="card-expiry" className={LABEL_CLASS}>
                 Vencimiento (MM/AA)
               </label>
-              <input id="card-expiry" inputMode="numeric" autoComplete="off" placeholder="12/28" className={INPUT_CLASS} {...field("expiry")} />
+              <input id="card-expiry" inputMode="numeric" autoComplete="off" placeholder="MM/AA" maxLength={5} className={INPUT_CLASS} {...field("expiry")} />
               {fieldError("expiry")}
             </div>
             <div>
               <label htmlFor="card-cvc" className={LABEL_CLASS}>
                 CVC
               </label>
-              <input id="card-cvc" inputMode="numeric" autoComplete="off" placeholder="123" maxLength={3} className={INPUT_CLASS} {...field("cvc")} />
+              <input
+                id="card-cvc"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder={cvcLengthOf(form.number) === 4 ? "1234" : "123"}
+                maxLength={cvcLengthOf(form.number)}
+                className={INPUT_CLASS}
+                {...field("cvc")}
+              />
               {fieldError("cvc")}
             </div>
             <div className="col-span-2">
@@ -470,7 +497,10 @@ function PaymentForm({
         <h2 id="tarjetas-de-prueba" className="mb-2 font-display text-base font-semibold text-[var(--content-ink)]">
           Tarjetas de prueba
         </h2>
-        <p className="mb-3 text-xs text-[var(--content-ink-dim)]">Cualquier fecha futura y cualquier CVC de 3 dígitos sirven.</p>
+        <p className="mb-3 text-xs text-[var(--content-ink-dim)]">
+          Para probar rechazos y renovaciones fallidas. Cualquier fecha futura y cualquier CVC de 3 dígitos sirven. Otras
+          tarjetas válidas también se aceptan y se aprueban: el cobro es simulado y nunca se cobra de verdad.
+        </p>
         <ul className="flex flex-col divide-y divide-[var(--content-border)] rounded-2xl border border-[var(--content-border)] bg-[var(--content-surface)]">
           {TEST_CARDS.map((card) => (
             <li key={card.number} className="flex items-center justify-between gap-3 px-4 py-2.5">

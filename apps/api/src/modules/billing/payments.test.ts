@@ -154,13 +154,18 @@ describe("tarjetas de prueba (§7.3)", () => {
     expect(await SubscriptionEvent.countDocuments({ type: "renewed" })).toBe(1);
   });
 
-  it("un número que no es de prueba se rechaza sin llegar a la pasarela", async () => {
+  it("otra tarjeta válida se aprueba; un número inválido no llega a la pasarela", async () => {
     const agent = await admin();
-    const real = await buy(agent, "4111 1111 1111 1111");
-    expect(real.status).toBe(422);
-    expect(JSON.stringify(real.body)).toContain("Usa una tarjeta de prueba");
+    const invalid = await buy(agent, "4111 1111 1111 1112");
+    expect(invalid.status).toBe(422);
+    expect(JSON.stringify(invalid.body)).toContain("no es válido");
     expect(charges).toHaveLength(0);
     expect((await tenant()).status).toBe("trialing");
+
+    const amex = await buy(agent, "3782 822463 10005", { card: { ...card("378282246310005"), cvc: "1234" } });
+    expect(amex.status).toBe(201);
+    expect(charges[0]!.card).toEqual({ brand: "amex", last4: "0005", behavior: "success" });
+    expect((await tenant()).status).toBe("active");
   });
 
   it("la pasarela recibe solo marca, últimos 4 y comportamiento", async () => {

@@ -5,8 +5,9 @@ import { TENANT_STATUSES, type TenantStatus } from "./tenant";
 /**
  * Cobro simulado (plan SaaS F4, §7). Tekzaya es un proyecto académico: ninguna
  * pasarela real, ningún dinero. La pasarela ficticia aprueba, rechaza, renueva y
- * falla según la tarjeta de prueba, y el formulario solo acepta estas tarjetas
- * para que nadie escriba datos reales.
+ * falla según la tarjeta de prueba. Cualquier otro número válido (Luhn) se
+ * acepta y se aprueba siempre: nunca se cobra de verdad, y de la tarjeta solo
+ * se guardan la marca y los últimos 4 dígitos.
  */
 
 export const TEST_CARD_BEHAVIORS = ["success", "declined", "insufficient_funds", "renewal_fails"] as const;
@@ -29,15 +30,57 @@ export const TEST_CARDS: readonly TestCard[] = [
   { number: "5555555555554444", brand: "mastercard", behavior: "success", label: "Mastercard aprobada" },
 ];
 
-export const CARD_BRAND_LABELS: Record<TestCard["brand"], string> = { visa: "Visa", mastercard: "Mastercard" };
+export const CARD_BRANDS = ["visa", "mastercard", "amex", "discover", "other"] as const;
+export type CardBrand = (typeof CARD_BRANDS)[number];
+
+export const CARD_BRAND_LABELS: Record<CardBrand, string> = {
+  visa: "Visa",
+  mastercard: "Mastercard",
+  amex: "American Express",
+  discover: "Discover",
+  other: "Tarjeta",
+};
 
 export const digitsOnly = (value: string): string => value.replace(/\D/g, "");
 
-/** `4242424242424242` → `4242 4242 4242 4242`. */
+/** La marca por el prefijo del número. */
+export function detectCardBrand(number: string): CardBrand {
+  const digits = digitsOnly(number);
+  if (/^4/.test(digits)) return "visa";
+  if (/^(5[1-5]|2(2[2-9]|[3-6]\d|7[01]|720))/.test(digits)) return "mastercard";
+  if (/^3[47]/.test(digits)) return "amex";
+  if (/^(6011|65|64[4-9])/.test(digits)) return "discover";
+  return "other";
+}
+
+/** American Express agrupa 4-6-5 y lleva CVC de 4 dígitos; las demás, de 4 en 4 y 3. */
+export function cvcLengthOf(number: string): 3 | 4 {
+  return detectCardBrand(number) === "amex" ? 4 : 3;
+}
+
+/** `4242424242424242` → `4242 4242 4242 4242`; una Amex, `3782 822463 10005`. */
 export function formatCardNumber(value: string): string {
-  return digitsOnly(value)
-    .slice(0, 16)
-    .replace(/(\d{4})(?=\d)/g, "$1 ");
+  const digits = digitsOnly(value).slice(0, 19);
+  if (detectCardBrand(digits) === "amex") {
+    return [digits.slice(0, 4), digits.slice(4, 10), digits.slice(10, 15)].filter(Boolean).join(" ");
+  }
+  return digits.replace(/(\d{4})(?=\d)/g, "$1 ");
+}
+
+/** Dígito de control de las tarjetas (algoritmo de Luhn). */
+export function luhnValid(number: string): boolean {
+  const digits = digitsOnly(number);
+  if (digits.length < 13 || digits.length > 19) return false;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let digit = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+  }
+  return sum % 10 === 0;
 }
 
 export function findTestCard(number: string): TestCard | null {
@@ -45,7 +88,23 @@ export function findTestCard(number: string): TestCard | null {
   return TEST_CARDS.find((card) => card.number === digits) ?? null;
 }
 
-export const NOT_A_TEST_CARD = "Usa una tarjeta de prueba";
+/** Lo que hará la pasarela simulada: el de la tarjeta de prueba, o aprobar. */
+export function cardBehaviorOf(number: string): TestCardBehavior {
+  return findTestCard(number)?.behavior ?? "success";
+}
+
+export const INVALID_CARD = "El número de la tarjeta no es válido";
+
+/** `1228` → `12/28`: la barra se pone sola mientras se escribe. */
+export function formatExpiry(value: string, previous = ""): string {
+  const digits = digitsOnly(value).slice(0, 4);
+  // Borrando justo después de la barra, se borra también el último dígito del mes.
+  if (previous.endsWith("/") && value.length < previous.length) return digits.slice(0, 1);
+  if (digits.length === 1 && Number(digits) > 1) return `0${digits}/`;
+  if (digits.length < 2) return digits;
+  if (digits.length === 2) return `${digits}/`;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
 
 /** La tarjeta vence al terminar su mes. */
 export function cardExpired(expMonth: number, expYear: number, now = new Date()): boolean {
@@ -58,11 +117,16 @@ export const cardInput = z
     number: z.string().trim().min(1, "Escribe el número de la tarjeta"),
     expMonth: z.coerce.number().int().min(1, "Mes inválido").max(12, "Mes inválido"),
     expYear: z.coerce.number().int().min(0).max(2100),
-    cvc: z.string().trim().regex(/^\d{3}$/, "El CVC tiene 3 dígitos"),
+    cvc: z.string().trim().regex(/^\d{3,4}$/, "El CVC tiene 3 dígitos (4 en American Express)"),
     name: z.string().trim().min(1, "Escribe el nombre que figura en la tarjeta").max(80),
   })
   .superRefine((card, ctx) => {
-    if (!findTestCard(card.number)) ctx.addIssue({ code: "custom", path: ["number"], message: NOT_A_TEST_CARD });
+    if (!findTestCard(card.number) && !luhnValid(card.number)) {
+      ctx.addIssue({ code: "custom", path: ["number"], message: INVALID_CARD });
+    }
+    if (card.cvc.trim().length !== cvcLengthOf(card.number)) {
+      ctx.addIssue({ code: "custom", path: ["cvc"], message: `El CVC tiene ${cvcLengthOf(card.number)} dígitos` });
+    }
     if (cardExpired(card.expMonth, card.expYear)) {
       ctx.addIssue({ code: "custom", path: ["expMonth"], message: "La tarjeta está vencida" });
     }

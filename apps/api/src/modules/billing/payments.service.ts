@@ -3,7 +3,9 @@ import {
   DAY_MS,
   DOWNGRADE_GRACE_DAYS,
   downgradeConflicts,
-  findTestCard,
+  cardBehaviorOf,
+  detectCardBrand,
+  digitsOnly,
   formatInvoiceNumber,
   formatUsd,
   PAST_DUE_GRACE_DAYS,
@@ -255,18 +257,18 @@ interface ResolvedCard {
 }
 
 /**
- * La tarjeta del formulario, o la guardada si no se escribe ninguna. Un número
- * que no es de prueba no llega nunca a la pasarela (§7.3): lo frena aquí.
+ * La tarjeta del formulario, o la guardada si no se escribe ninguna. Las de
+ * prueba deciden lo que hace la pasarela simulada; cualquier otra válida se
+ * aprueba (`cardInput` ya comprobó el número). Nunca se cobra de verdad.
  */
 function resolveCard(card: CardInput | undefined, sub: SubDoc | null): ResolvedCard {
   if (card) {
-    const test = findTestCard(card.number);
-    if (!test) throw new AppError(422, "not_a_test_card", "Usa una tarjeta de prueba");
-    const saved = { brand: test.brand, last4: test.number.slice(-4), testCard: test.behavior };
+    const digits = digitsOnly(card.number);
+    const saved = { brand: detectCardBrand(digits), last4: digits.slice(-4), testCard: cardBehaviorOf(digits) };
     return { gateway: { brand: saved.brand, last4: saved.last4, behavior: saved.testCard }, saved };
   }
   const pm = sub?.paymentMethod;
-  if (!pm?.last4 || !pm.testCard) throw new AppError(422, "card_required", "Agrega una tarjeta de prueba para pagar");
+  if (!pm?.last4 || !pm.testCard) throw new AppError(422, "card_required", "Agrega una tarjeta para pagar");
   const saved = { brand: pm.brand ?? "visa", last4: pm.last4, testCard: pm.testCard as TestCardBehavior };
   return { gateway: { brand: saved.brand, last4: saved.last4, behavior: saved.testCard }, saved };
 }

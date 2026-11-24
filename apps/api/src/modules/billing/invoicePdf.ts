@@ -120,7 +120,7 @@ export function invoicePdf({ invoice, company, timeZone }: InvoicePdfInput): Buf
       ? ([["Período", `${date.format(new Date(invoice.periodStart))} al ${date.format(new Date(invoice.periodEnd))}`]] as [string, string][])
       : []),
     ...(invoice.card
-      ? ([["Tarjeta de prueba", `${CARD_BRAND_LABELS[invoice.card.brand as "visa"] ?? invoice.card.brand} •••• ${invoice.card.last4}`]] as [string, string][])
+      ? ([["Tarjeta", `${CARD_BRAND_LABELS[invoice.card.brand as "visa"] ?? invoice.card.brand} •••• ${invoice.card.last4}`]] as [string, string][])
       : []),
     ...(invoice.failureReason ? ([["Motivo del rechazo", invoice.failureReason]] as [string, string][]) : []),
   ];

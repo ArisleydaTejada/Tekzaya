@@ -1,25 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { billingPhase, cardInput, DAY_MS, findTestCard, formatCardNumber } from "./payments";
+import {
+  billingPhase,
+  cardInput,
+  DAY_MS,
+  detectCardBrand,
+  findTestCard,
+  formatCardNumber,
+  formatExpiry,
+  INVALID_CARD,
+} from "./payments";
 
 describe("tarjetas de prueba (plan SaaS §7.3)", () => {
-  it("reconoce las cinco tarjetas con o sin espacios, y nada más", () => {
+  it("reconoce las cinco tarjetas de prueba con o sin espacios", () => {
     expect(findTestCard("4242 4242 4242 4242")?.behavior).toBe("success");
     expect(findTestCard("4000000000000341")?.behavior).toBe("renewal_fails");
     expect(findTestCard("5555-5555-5555-4444")?.brand).toBe("mastercard");
     expect(findTestCard("4111 1111 1111 1111")).toBeNull();
   });
 
-  it("el formulario rechaza una tarjeta real, vencida o con CVC mal escrito", () => {
+  it("acepta cualquier número válido; rechaza uno inválido, vencido o con CVC mal escrito", () => {
     const year = new Date().getUTCFullYear() + 1;
     const ok = { number: "4242424242424242", expMonth: 12, expYear: year, cvc: "123", name: "Ana" };
     expect(cardInput.safeParse(ok).success).toBe(true);
-    expect(cardInput.safeParse({ ...ok, number: "4111111111111111" }).error?.issues[0]?.message).toBe("Usa una tarjeta de prueba");
+    expect(cardInput.safeParse({ ...ok, number: "4111111111111111" }).success).toBe(true);
+    expect(cardInput.safeParse({ ...ok, number: "378282246310005", cvc: "1234" }).success).toBe(true);
+    expect(cardInput.safeParse({ ...ok, number: "378282246310005" }).success).toBe(false);
+    expect(cardInput.safeParse({ ...ok, number: "4111111111111112" }).error?.issues[0]?.message).toBe(INVALID_CARD);
     expect(cardInput.safeParse({ ...ok, expYear: 2020 }).success).toBe(false);
     expect(cardInput.safeParse({ ...ok, cvc: "12" }).success).toBe(false);
   });
 
-  it("agrupa el número de cuatro en cuatro", () => {
+  it("agrupa el número de cuatro en cuatro (Amex, 4-6-5) y detecta la marca", () => {
     expect(formatCardNumber("4242424242424242")).toBe("4242 4242 4242 4242");
+    expect(formatCardNumber("378282246310005")).toBe("3782 822463 10005");
+    expect(detectCardBrand("5105105105105100")).toBe("mastercard");
+    expect(detectCardBrand("6011111111111117")).toBe("discover");
+  });
+
+  it("pone la barra del vencimiento sola", () => {
+    expect(formatExpiry("12")).toBe("12/");
+    expect(formatExpiry("1228")).toBe("12/28");
+    expect(formatExpiry("12/28")).toBe("12/28");
+    expect(formatExpiry("3")).toBe("03/");
+    expect(formatExpiry("12", "12/")).toBe("1");
   });
 });
 
