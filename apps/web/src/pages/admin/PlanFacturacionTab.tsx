@@ -13,6 +13,7 @@ import {
   type SubscriptionStatus,
   type UsageRow,
 } from "@tekzaya/shared";
+import { DemoModeNotice } from "../../components/DemoModeNotice";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -57,13 +58,6 @@ export function PlanFacturacionTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* §7.2: en todas las pantallas de facturación. */}
-      <p
-        role="note"
-        className="rounded-lg border border-amber/40 bg-amber/10 px-4 py-2 text-sm font-medium text-[var(--content-ink)]"
-      >
-        Modo demostración: no se realizan cobros reales.
-      </p>
       {account.data && <PendingPayment account={account.data} />}
       <CurrentPlan data={data} />
       {account.data && <SubscriptionSection account={account.data} />}
@@ -71,6 +65,8 @@ export function PlanFacturacionTab() {
       <PlansSection data={data} />
       {account.data && <InvoicesSection invoices={account.data.invoices} />}
       {account.data?.demoControls && <DemoControlsSection account={account.data} />}
+      {/* §7.2: en todas las pantallas de facturación. */}
+      <DemoModeNotice />
     </div>
   );
 }

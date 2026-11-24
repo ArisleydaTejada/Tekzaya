@@ -28,6 +28,7 @@ import { ME_QUERY_KEY, useAuth } from "../auth/AuthContext";
 import { PLAN_PATH } from "../auth/plan";
 import { INPUT_CLASS, LABEL_CLASS } from "../components/AuthCard";
 import { AlertIcon, ArrowLeftIcon, CardIcon, CheckIcon, DownloadIcon, LockIcon } from "../components/icons";
+import { DemoModeNotice } from "../components/DemoModeNotice";
 import { PageHeader } from "../components/PageHeader";
 import { cardLabel, formatDate } from "./admin/BillingSections";
 
@@ -110,13 +111,8 @@ export default function PagarPage() {
         title={invoiceNumber ? `Pagar la factura ${invoiceNumber}` : "Pago"}
         subtitle="Pasarela simulada: usa tu tarjeta o una de las de prueba."
       />
-      <p
-        role="note"
-        className="mb-6 rounded-lg border border-amber/40 bg-amber/10 px-4 py-2 text-sm font-medium text-[var(--content-ink)]"
-      >
-        Modo demostración: no se realizan cobros reales.
-      </p>
       {invoiceNumber ? <PayInvoice number={invoiceNumber} /> : <PayPlan params={params} />}
+      <DemoModeNotice />
     </div>
   );
 }
