@@ -154,6 +154,11 @@ function instructionFor(catalog: ReportCatalog, today: string): string {
     "- Un total o recuento simple va en una tarjeta kpi, una por medida.\n" +
     "- La evolución en el tiempo va en line o area con groupBy time.\n" +
     "- Un reparto va en donut o bar; un ranking, en hbar.\n" +
+    "- Si pide varias medidas de la misma fuente y unidad en un gráfico («creados y resueltos», " +
+    "«X frente a Y», «X vs Y», «comparar X con Y»), van JUNTAS en UNA sola gráfica con varias medidas " +
+    "(line/area si es en el tiempo, bar si es por una dimensión), nunca una gráfica por medida. " +
+    'Ejemplo: «gráfico de tickets creados y resueltos» → {chart: "area", measures: [{key: "created"}, ' +
+    '{key: "resolved"}], groupBy: "time"}.\n' +
     "- Añade como mucho una o dos gráficas de contexto que ayuden a leer lo pedido. Entre 1 y 6 gráficas.\n" +
     "- Las agregaciones (avg, median, p90) solo en las medidas que las listan.\n" +
     incidents +
@@ -205,12 +210,13 @@ export function sanitize(
   );
 
   const limit = Math.min(catalog.limits.maxWidgetsPerReport, 12);
-  const widgets: ReportWidget[] = [];
+  const built: ReportWidget[] = [];
   for (const candidate of reply.widgets) {
-    if (widgets.length >= limit) break;
-    const widget = widgetFrom(candidate, widgets.length, measures, dimensions);
-    if (widget) widgets.push(widget);
+    if (built.length >= limit) break;
+    const widget = widgetFrom(candidate, built.length, measures, dimensions);
+    if (widget) built.push(widget);
   }
+  const widgets = mergeComparable(built).map((widget, index) => ({ ...widget, id: `ai${index + 1}` }));
   if (widgets.length === 0) return null;
 
   const perspective =
@@ -291,6 +297,64 @@ function widgetFrom(
   // La última palabra es la misma regla que aplica el servidor a las gráficas hechas a mano.
   if (validateWidget(widget)) return null;
   return widget;
+}
+
+/** Gráficas que pueden llevar varias medidas sobre el mismo eje. */
+const TIME_CHARTS: readonly ChartType[] = ["line", "area", "bar"];
+const CATEGORY_CHARTS: readonly ChartType[] = ["bar", "hbar", "donut"];
+
+/**
+ * Aunque la instrucción lo pida, el modelo a veces dibuja «creados» y «resueltos»
+ * en dos gráficas iguales. Dos gráficas con la misma agrupación, sin segmentar, de
+ * la misma fuente y con la misma unidad se leen mejor como una comparativa: se
+ * juntan en una sola, siempre que el resultado pase `validateWidget`.
+ */
+export function mergeComparable(widgets: ReportWidget[]): ReportWidget[] {
+  const result: ReportWidget[] = [];
+  for (const widget of widgets) {
+    const index = result.findIndex((other) => canMerge(other, widget));
+    if (index === -1) {
+      result.push(widget);
+      continue;
+    }
+    const merged = merge(result[index]!, widget);
+    if (merged) result[index] = merged;
+    else result.push(widget);
+  }
+  return result;
+}
+
+function canMerge(a: ReportWidget, b: ReportWidget): boolean {
+  if (a.chart === "kpi" || b.chart === "kpi") return false;
+  if (!a.groupBy || a.groupBy !== b.groupBy || a.splitBy || b.splitBy) return false;
+  if (a.source !== b.source) return false;
+  const family = DIMENSION_META[a.groupBy].isTime ? TIME_CHARTS : CATEGORY_CHARTS;
+  if (!family.includes(a.chart) || !family.includes(b.chart)) return false;
+  const keys = new Set(a.measures.map((item) => `${item.key}:${item.aggregation ?? ""}`));
+  return b.measures.every((item) => !keys.has(`${item.key}:${item.aggregation ?? ""}`));
+}
+
+function merge(a: ReportWidget, b: ReportWidget): ReportWidget | null {
+  const isTime = DIMENSION_META[a.groupBy!].isTime;
+  // Las barras horizontales y la dona solo admiten una medida: la comparativa va en barras.
+  const chart: ChartType = isTime ? a.chart : "bar";
+  const measures = [...a.measures, ...b.measures];
+  const candidate: ReportWidget = {
+    ...a,
+    chart,
+    measures,
+    title: comparisonTitle(measures.map((item) => MEASURE_META[item.key].label)),
+    layout: { w: isTime ? 3 : Math.max(2, a.layout.w, b.layout.w) as 2 | 3 },
+  };
+  return validateWidget(candidate) ? null : candidate;
+}
+
+/** «Tickets creados», «Tickets resueltos» → «Tickets creados frente a resueltos». */
+function comparisonTitle(labels: string[]): string {
+  const first = labels[0]!.split(" ")[0]!;
+  const shared = labels.every((label) => label.startsWith(`${first} `));
+  const rest = labels.slice(1).map((label) => (shared ? label.slice(first.length + 1) : label));
+  return [labels[0], ...rest].join(" frente a ").slice(0, 80);
 }
 
 function widthOf(width: number | null | undefined, chart: ChartType, groupBy?: DimensionKey): 1 | 2 | 3 {

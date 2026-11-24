@@ -158,6 +158,38 @@ describe("reportes a partir de una descripción", () => {
     expect(bar!.measures).toEqual([{ key: "resolution_time" }]);
   });
 
+  it("junta en una comparativa lo que el modelo partió en dos gráficas", async () => {
+    setAiProvider(
+      new StubAiProvider({
+        understood: true,
+        title: "Creados y resueltos",
+        widgets: [
+          { title: "Creados", chart: "line", measures: [{ key: "created" }], groupBy: "time" },
+          { title: "Resueltos", chart: "area", measures: [{ key: "resolved" }], groupBy: "time" },
+          { title: "Creados por categoría", chart: "donut", measures: [{ key: "created" }], groupBy: "category" },
+          { title: "Resueltos por categoría", chart: "hbar", measures: [{ key: "resolved" }], groupBy: "category" },
+          { title: "Tiempo por categoría", chart: "hbar", measures: [{ key: "resolution_time", aggregation: "median" }], groupBy: "category" },
+        ],
+      }),
+    );
+
+    const { agent, body } = await draftAs(fixture.users.supIt.email, "gráfico de tickets creados y resueltos");
+    const draft = body.draft!;
+    expect(draft.widgets.map((widget) => [widget.chart, widget.groupBy, widget.measures.map((item) => item.key)])).toEqual([
+      ["line", "time", ["created", "resolved"]],
+      ["bar", "category", ["created", "resolved"]],
+      // Otra unidad (horas): no se mezcla con recuentos.
+      ["hbar", "category", ["resolution_time"]],
+    ]);
+    expect(draft.widgets.map((widget) => widget.id)).toEqual(["ai1", "ai2", "ai3"]);
+    expect(draft.widgets[0]!.title).toBe("Tickets creados frente a resueltos");
+
+    for (const widget of draft.widgets) {
+      const query = await agent.post("/api/v1/reports/query").send({ scope: draft.scope, period: draft.period, widget });
+      expect(query.status, widget.title).toBe(200);
+    }
+  });
+
   it("si no entendió, lo dice en vez de inventar", async () => {
     setAiProvider(new StubAiProvider({ understood: false, widgets: [] }));
     const { body } = await draftAs(fixture.users.supIt.email, "cuéntame un chiste de gatos");
