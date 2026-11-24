@@ -250,98 +250,103 @@ export function SidebarContent({ collapsed, onToggle }: SidebarContentProps) {
   const hasSpareParts = useHasFeature("spareParts");
 
   return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto px-3 py-5">
-      <div className={collapsed ? "flex justify-center" : ""}>
-        <SidebarHeader collapsed={collapsed} {...(onToggle ? { onToggle } : {})} />
+    // Arriba y abajo quedan fijos; solo las opciones del medio se desplazan.
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 flex-col gap-5 px-3 pb-4 pt-5">
+        <div className={collapsed ? "flex justify-center" : ""}>
+          <SidebarHeader collapsed={collapsed} {...(onToggle ? { onToggle } : {})} />
+        </div>
+
+        <Tooltip label={collapsed ? "Nuevo ticket" : null} className="flex flex-col">
+          <Link
+            to="/tickets/nuevo"
+            aria-label={collapsed ? "Nuevo ticket" : undefined}
+            className={`flex items-center justify-center gap-1.5 rounded-lg bg-accent py-2 font-semibold text-white shadow-[0_8px_16px_-8px_rgba(88,71,157,0.6)] transition-colors hover:bg-accent-dim ${
+              collapsed ? "px-0 text-sm" : "px-3 text-sm"
+            }`}
+          >
+            <PlusIcon className="h-4 w-4 shrink-0" />
+            {!collapsed && "Nuevo ticket"}
+          </Link>
+        </Tooltip>
+
+        {collapsed ? (
+          <Tooltip label="Buscar" className="flex flex-col">
+            <button
+              onClick={() => navigate("/tickets")}
+              aria-label="Buscar"
+              className="flex h-9 items-center justify-center rounded-lg text-[var(--rail-ink-dim)] hover:bg-[var(--rail-surface-2)] hover:text-[var(--rail-ink)]"
+            >
+              <SearchIcon />
+            </button>
+          </Tooltip>
+        ) : (
+          <SidebarSearch seesWorkOrders={seesWorkOrders} />
+        )}
       </div>
 
-      <Tooltip label={collapsed ? "Nuevo ticket" : null} className="flex flex-col">
-        <Link
-          to="/tickets/nuevo"
-          aria-label={collapsed ? "Nuevo ticket" : undefined}
-          className={`flex items-center justify-center gap-1.5 rounded-lg bg-accent py-2 font-semibold text-white shadow-[0_8px_16px_-8px_rgba(88,71,157,0.6)] transition-colors hover:bg-accent-dim ${
-            collapsed ? "px-0 text-sm" : "px-3 text-sm"
-          }`}
-        >
-          <PlusIcon className="h-4 w-4 shrink-0" />
-          {!collapsed && "Nuevo ticket"}
-        </Link>
-      </Tooltip>
-
-      {collapsed ? (
-        <Tooltip label="Buscar" className="flex flex-col">
-          <button
-            onClick={() => navigate("/tickets")}
-            aria-label="Buscar"
-            className="flex h-9 items-center justify-center rounded-lg text-[var(--rail-ink-dim)] hover:bg-[var(--rail-surface-2)] hover:text-[var(--rail-ink)]"
-          >
-            <SearchIcon />
-          </button>
-        </Tooltip>
-      ) : (
-        <SidebarSearch seesWorkOrders={seesWorkOrders} />
-      )}
-
-      <nav className="flex flex-col gap-1">
-        {!collapsed && (
-          <p className="px-3 pb-1 font-display text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--rail-ink-dim)]">
-            Principal
-          </p>
-        )}
-        {navItems.map((item) => (
-          <NavItem key={item.to} {...item} count={myOpenCount} collapsed={collapsed} />
-        ))}
-      </nav>
-
-      {/* El módulo 2 entero bajo un solo grupo: antes "Activos y mantenimiento" y
-          "Panel de mantenimiento" parecían dos secciones distintas. */}
-      <nav className="flex flex-col gap-1" aria-label="Mantenimiento">
-        {!collapsed && (
-          <p className="px-3 pb-1 font-display text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--rail-ink-dim)]">
-            Mantenimiento
-          </p>
-        )}
-        {/* El panel del módulo (plan A6), con el mismo criterio que las órdenes. */}
-        {seesWorkOrders && <NavItem to="/mantenimiento" label="Panel" icon={ActivityIcon} collapsed={collapsed} />}
-        {/* Todos entran; el empleado ve los equipos que usa su área o tiene a cargo. */}
-        <NavItem to="/activos" label="Activos" icon={WrenchIcon} collapsed={collapsed} />
-        {seesWorkOrders && (
-          <NavItem
-            to="/ordenes"
-            label="Órdenes de trabajo"
-            icon={ClipboardIcon}
-            badge
-            count={myOpenOrders}
-            countLabel={(n) => `${n} ${n === 1 ? "orden abierta a tu cargo" : "órdenes abiertas a tu cargo"}`}
-            collapsed={collapsed}
-          />
-        )}
-        {/* El almacén es del área que mantiene equipos, igual que sus órdenes. */}
-        {seesWorkOrders && (
-          <NavItem to="/repuestos" label="Repuestos" icon={BoxIcon} collapsed={collapsed} locked={!hasSpareParts} />
-        )}
-        {/* Los planes preventivos también son del área que mantiene equipos (plan A5). */}
-        {seesWorkOrders && <NavItem to="/preventivos" label="Preventivos" icon={CalendarIcon} collapsed={collapsed} />}
-      </nav>
-
-      {/* Administración vive en un solo sitio: usuarios, áreas y configuración juntos,
-          en vez de repartir la configuración en el pie de la barra. */}
-      {(managesUsers || managesSettings) && (
-        <nav className="flex flex-col gap-1" aria-label="Administración">
+      <div className="rail-scroll flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-3 pb-4">
+        <nav className="flex flex-col gap-1">
           {!collapsed && (
             <p className="px-3 pb-1 font-display text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--rail-ink-dim)]">
-              Administración
+              Principal
             </p>
           )}
-          {[...(managesUsers ? ADMIN_ITEMS : []), ...(managesSettings ? [SETTINGS_ITEM] : [])].flatMap((item) =>
-            isAdmin || !item.adminOnly
-              ? [<NavItem key={item.to} to={item.to} label={item.label} icon={item.icon} collapsed={collapsed} />]
-              : [],
-          )}
+          {navItems.map((item) => (
+            <NavItem key={item.to} {...item} count={myOpenCount} collapsed={collapsed} />
+          ))}
         </nav>
-      )}
 
-      <div className="mt-auto flex flex-col gap-1 border-t border-[var(--rail-bezel)] pt-3">
+        {/* El módulo 2 entero bajo un solo grupo: antes "Activos y mantenimiento" y
+            "Panel de mantenimiento" parecían dos secciones distintas. */}
+        <nav className="flex flex-col gap-1" aria-label="Mantenimiento">
+          {!collapsed && (
+            <p className="px-3 pb-1 font-display text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--rail-ink-dim)]">
+              Mantenimiento
+            </p>
+          )}
+          {/* El panel del módulo (plan A6), con el mismo criterio que las órdenes. */}
+          {seesWorkOrders && <NavItem to="/mantenimiento" label="Panel" icon={ActivityIcon} collapsed={collapsed} />}
+          {/* Todos entran; el empleado ve los equipos que usa su área o tiene a cargo. */}
+          <NavItem to="/activos" label="Activos" icon={WrenchIcon} collapsed={collapsed} />
+          {seesWorkOrders && (
+            <NavItem
+              to="/ordenes"
+              label="Órdenes de trabajo"
+              icon={ClipboardIcon}
+              badge
+              count={myOpenOrders}
+              countLabel={(n) => `${n} ${n === 1 ? "orden abierta a tu cargo" : "órdenes abiertas a tu cargo"}`}
+              collapsed={collapsed}
+            />
+          )}
+          {/* El almacén es del área que mantiene equipos, igual que sus órdenes. */}
+          {seesWorkOrders && (
+            <NavItem to="/repuestos" label="Repuestos" icon={BoxIcon} collapsed={collapsed} locked={!hasSpareParts} />
+          )}
+          {/* Los planes preventivos también son del área que mantiene equipos (plan A5). */}
+          {seesWorkOrders && <NavItem to="/preventivos" label="Preventivos" icon={CalendarIcon} collapsed={collapsed} />}
+        </nav>
+
+        {/* Administración vive en un solo sitio: usuarios, áreas y configuración juntos,
+            en vez de repartir la configuración en el pie de la barra. */}
+        {(managesUsers || managesSettings) && (
+          <nav className="flex flex-col gap-1" aria-label="Administración">
+            {!collapsed && (
+              <p className="px-3 pb-1 font-display text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--rail-ink-dim)]">
+                Administración
+              </p>
+            )}
+            {[...(managesUsers ? ADMIN_ITEMS : []), ...(managesSettings ? [SETTINGS_ITEM] : [])].flatMap((item) =>
+              isAdmin || !item.adminOnly
+                ? [<NavItem key={item.to} to={item.to} label={item.label} icon={item.icon} collapsed={collapsed} />]
+                : [],
+            )}
+          </nav>
+        )}
+      </div>
+
+      <div className="flex shrink-0 flex-col gap-1 border-t border-[var(--rail-bezel)] px-3 pb-5 pt-3">
         <Tooltip label={collapsed ? "Administrar perfil" : null} className="flex flex-col">
           <NavLink
             to="/perfil"

@@ -491,3 +491,28 @@ button:not(:disabled):not([role="switch"]):active,
     max-height: none !important;
   }
 }
+
+/*
+ * Scroll de las opciones del menú lateral: fino, del color del riel y solo
+ * visible al pasar por encima, para que no compita con las opciones.
+ */
+.rail-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  scrollbar-gutter: stable;
+  transition: scrollbar-color 0.2s;
+}
+.rail-scroll:hover,
+.rail-scroll:focus-within {
+  scrollbar-color: color-mix(in srgb, var(--rail-ink-dim) 45%, transparent) transparent;
+}
+.rail-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.rail-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+.rail-scroll:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--rail-ink-dim) 45%, transparent);
+}
