@@ -8,11 +8,12 @@ import { limitState } from "./usage";
 
 /**
  * Los límites que bloquean la cuenta al vencer el plazo tras bajar de plan (§4.4).
- * Son los que el administrador puede bajar él mismo: desactivar técnicos y áreas,
+ * Son los que el administrador puede bajar él mismo: desactivar técnicos,
+ * administradores y áreas,
  * dar de baja activos y pausar preventivos. El almacenamiento (los adjuntos no se
  * borran) y la IA (se reinicia cada mes) solo frenan lo nuevo, como siempre.
  */
-export const ENFORCED_LIMITS = ["agents", "areas", "assets", "preventivePlans"] as const satisfies readonly LimitKey[];
+export const ENFORCED_LIMITS = ["agents", "admins", "areas", "assets", "preventivePlans"] as const satisfies readonly LimitKey[];
 
 /** Los límites que la empresa en curso pasa ahora mismo. */
 export async function exceededLimits(ent?: Entitlements): Promise<LimitKey[]> {

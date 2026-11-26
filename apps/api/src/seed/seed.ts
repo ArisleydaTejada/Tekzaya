@@ -41,21 +41,30 @@ import { seedPlans } from "./plans";
 /** Contraseña común de los datos de demostración. Cambiar antes de cualquier uso real. */
 const DEMO_PASSWORD = "Tekzaya2026!";
 /**
- * Dos empresas (plan SaaS §3.6): la demo completa y una segunda más pequeña, con
- * los mismos nombres de áreas y personas. Entrar en una y no ver nada de la otra
- * es la prueba a simple vista del aislamiento.
+ * Una empresa por plan (plan SaaS §3.6), con los mismos nombres de áreas y
+ * personas. Entrar en una y no ver nada de las otras es la prueba a simple vista
+ * del aislamiento.
  */
 interface Company {
   slug: string;
   name: string;
   emailDomain: string;
   totalTickets: number;
-  /** Plan SaaS F2: la demo en Profesional y la segunda en Básico, para ver los candados. */
   plan: PlanCode;
+  /** En su prueba gratis: es la única que ve los avisos y controles de la demostración. */
+  trial?: boolean;
+  /**
+   * Solo estas áreas, para que la empresa quepa en su plan. Las personas de las
+   * demás no se crean, salvo los solicitantes, que pasan a la primera.
+   */
+  areas?: string[];
 }
 const COMPANIES: Company[] = [
-  { slug: "demo", name: "Tekzaya Demo", emailDomain: "tekzaya.com", totalTickets: 100, plan: "pro" },
-  { slug: "beta", name: "Beta Industrial", emailDomain: "beta.com", totalTickets: 40, plan: "basic" },
+  { slug: "demo", name: "Tekzaya Demo", emailDomain: "tekzaya.com", totalTickets: 100, plan: "enterprise" },
+  { slug: "riot", name: "Riot Games", emailDomain: "riot.com", totalTickets: 60, plan: "pro" },
+  // Dentro del Básico: 2 áreas, 4 técnicos, 1 administrador y un supervisor por área.
+  { slug: "epic", name: "Epic Games", emailDomain: "epicgames.com", totalTickets: 40, plan: "basic", areas: ["IT y Sistemas", "Mantenimiento"] },
+  { slug: "beta", name: "Beta Industrial", emailDomain: "beta.com", totalTickets: 40, plan: "basic", trial: true },
 ];
 const DAYS_OF_HISTORY = 90;
 
@@ -153,7 +162,8 @@ async function seedCompany(company: Company): Promise<void> {
   const policies = DEFAULT_SETTINGS.slaPolicies;
 
   // ── Áreas ──────────────────────────────────────────────────
-  const areas: SeededArea[] = AREAS.map((area) => ({
+  const kept = company.areas;
+  const areas: SeededArea[] = AREAS.filter((area) => !kept || kept.includes(area.name)).map((area) => ({
     _id: new Types.ObjectId(),
     name: area.name,
     description: area.description,
@@ -170,7 +180,12 @@ async function seedCompany(company: Company): Promise<void> {
 
   // ── Usuarios ───────────────────────────────────────────────
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
-  const users: SeededUser[] = USERS.map((seedUser) => {
+  const seedUsers = kept
+    ? USERS.flatMap((user) =>
+        kept.includes(user.areaName) ? [user] : user.role === "requester" ? [{ ...user, areaName: kept[0]! }] : [],
+      )
+    : USERS;
+  const users: SeededUser[] = seedUsers.map((seedUser) => {
     const area = areaByName.get(seedUser.areaName)!;
     const away = seedUser.away;
     return {
@@ -233,6 +248,8 @@ async function seedCompany(company: Company): Promise<void> {
   ]);
 
   // ── Tickets ────────────────────────────────────────────────
+  // Solo de las áreas que tiene la empresa.
+  const templates = TICKET_TEMPLATES.filter((template) => areaByName.has(template.areaName));
   const built: BuiltTicket[] = [];
   let sequence = 0;
 
@@ -244,7 +261,7 @@ async function seedCompany(company: Company): Promise<void> {
     titleOverride?: string;
     incidentGroup?: string;
   }): BuiltTicket {
-    const template = options.template ?? pick(TICKET_TEMPLATES);
+    const template = options.template ?? pick(templates);
     const area = areaByName.get(template.areaName)!;
     const areaMembers = membersByArea.get(String(area._id)) ?? [];
     const priority = options.priority ?? template.priority;
@@ -476,7 +493,7 @@ async function seedCompany(company: Company): Promise<void> {
       on_hold: 5,
       reopened: 3,
     });
-    const template = pick(TICKET_TEMPLATES);
+    const template = pick(templates);
     const policy = policies[template.priority];
 
     let createdAt: Date;
@@ -585,10 +602,16 @@ async function seedCompany(company: Company): Promise<void> {
 
   const at = `@${company.emailDomain}`;
   console.log("\n  Cuentas destacadas:");
-  console.log(`    arisleyda.tejada${at}   administradora (IT y Sistemas)`);
-  console.log(`    daury.guzman${at}       supervisor de área (IT y Sistemas)`);
-  console.log(`    elena.paredes${at}      supervisora de RRHH, lectura global`);
-  console.log(`    diego.castillo${at}     empleado (Ventas)`);
+  for (const [user, role] of [
+    ["arisleyda.tejada", "administradora (IT y Sistemas)"],
+    ["daury.guzman", "supervisor de área (IT y Sistemas)"],
+    ["elena.paredes", "supervisora de RRHH, lectura global"],
+    ["diego.castillo", "empleado (Ventas)"],
+    ["lucia.herrera", "solicitante"],
+  ] as const) {
+    const email = `${user}${at}`;
+    if (users.some((item) => item.email === email)) console.log(`    ${email.padEnd(32)} ${role}`);
+  }
 }
 
 async function main(): Promise<void> {
@@ -638,12 +661,12 @@ async function main(): Promise<void> {
     // La semilla escribe directo en los modelos, sin pasar por los límites: una
     // empresa puede quedar por encima de su plan, como tras bajar de plan (§4.4).
     const agents = await runAsTenant(tenant._id, async () => await User.countDocuments(AGENT_FILTER));
-    await assignPlan(tenant._id, company.plan, { now });
-    console.log(`  plan ${company.plan}, ${agents} técnicos`);
+    await assignPlan(tenant._id, company.plan, { now, ...(company.trial ? { status: "trialing" as const } : {}) });
+    console.log(`  plan ${company.plan}${company.trial ? " (en prueba)" : ""}, ${agents} técnicos`);
   }
 
   // Referencia para `npm run seed:refresh`, que adelanta las fechas días después.
-  // Es de la plataforma: las dos empresas se sembraron a la vez.
+  // Es de la plataforma: todas las empresas se sembraron a la vez.
   await Counter.collection.updateOne(
     { _id: SEED_CLOCK_ID as never },
     { $set: { seq: now.getTime() } },
@@ -656,7 +679,10 @@ async function main(): Promise<void> {
   await seedDemoOperator();
 
   console.log(`\nContraseña de todas las cuentas: ${DEMO_PASSWORD}`);
-  console.log("Sin subdominio se entra en «demo» (DEV_TENANT); la otra, en http://beta.localhost:5173");
+  console.log("Sin subdominio se entra en «demo» (DEV_TENANT); las otras, en http://<slug>.localhost:5173");
+  for (const company of COMPANIES.slice(1)) {
+    console.log(`  ${company.name.padEnd(16)} http://${company.slug}.localhost:5173  @${company.emailDomain}`);
+  }
 
   await mongoose.disconnect();
 }

@@ -2,6 +2,7 @@ import {
   CARD_BRAND_LABELS,
   formatUsd,
   INVOICE_STATUS_LABELS,
+  PLAN_CATALOG,
   type BillingAccount,
   type InvoiceView,
   type SavedCard,
@@ -104,7 +105,7 @@ export function PendingPayment({ account }: { account: BillingAccount }) {
       <section role="status" className="flex gap-3 rounded-2xl border border-accent/30 bg-accent/10 p-5">
         <ClockIcon className="mt-0.5 h-5 w-5 shrink-0 text-accent-ink" aria-hidden="true" />
         <p className="text-sm text-[var(--content-ink)]">
-          Estás en la prueba gratis del plan Profesional hasta el <strong>{formatDate(subscription.trialEndsAt)}</strong>.
+          Estás en la prueba gratis del plan {PLAN_CATALOG.find((plan) => plan.code === subscription.planCode)?.name ?? ""} hasta el <strong>{formatDate(subscription.trialEndsAt)}</strong>.
           Elige un plan cuando quieras: la prueba no pide tarjeta.
         </p>
       </section>
@@ -214,7 +215,7 @@ export function SubscriptionSection({ account }: { account: BillingAccount }) {
   );
 }
 
-export function InvoicesSection({ invoices }: { invoices: InvoiceView[] }) {
+export function InvoicesSection({ invoices, demoMode }: { invoices: InvoiceView[]; demoMode: boolean }) {
   return (
     <section aria-labelledby="facturas">
       <h2 id="facturas" className="mb-3 font-display text-lg font-semibold text-[var(--content-ink)]">
@@ -274,7 +275,7 @@ export function InvoicesSection({ invoices }: { invoices: InvoiceView[] }) {
           </table>
         </div>
       )}
-      <p className="mt-2 text-xs text-[var(--content-ink-dim)]">Documentos de demostración sin validez fiscal.</p>
+      {demoMode && <p className="mt-2 text-xs text-[var(--content-ink-dim)]">Documentos de demostración sin validez fiscal.</p>}
     </section>
   );
 }

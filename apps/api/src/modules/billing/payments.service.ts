@@ -62,6 +62,11 @@ export function demoControlsEnabled(): boolean {
   return env.BILLING_DEMO_CONTROLS ?? !isProduction;
 }
 
+/** Modo prueba: la empresa está en su prueba gratis y se le muestra que el cobro es simulado. */
+export function inDemoMode(tenant: Pick<TenantDoc, "status">): boolean {
+  return tenant.status === "trialing";
+}
+
 // ── Vistas ────────────────────────────────────────────────────
 
 export function parseInvoiceNumber(value: string): number | null {
@@ -112,7 +117,8 @@ export async function accountView(): Promise<BillingAccount> {
     invoices: invoices.map(toInvoiceView),
     state: billingStateOf(tenant),
     downgradeGraceUntil: graceUntil && graceUntil > billingNow(tenant) ? graceUntil.toISOString() : null,
-    demoControls: demoControlsEnabled(),
+    demoMode: inDemoMode(tenant),
+    demoControls: demoControlsEnabled() && inDemoMode(tenant),
   };
 }
 

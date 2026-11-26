@@ -24,6 +24,11 @@ export const planLimits = z.object({
    * guardados antes del campo no lo tienen: `resolveEntitlements` lo completa.
    */
   maxSupervisorsPerArea: z.number().int().min(1).nullable().optional(),
+  /**
+   * Administradores de la empresa. No cuentan como técnicos. Opcional por los
+   * planes guardados antes del campo: `resolveEntitlements` lo completa.
+   */
+  maxAdmins: z.number().int().min(1).nullable().optional(),
   /** Almacenamiento de adjuntos por empresa, en GB. */
   storageGb: z.number().min(0).nullable(),
   /** GB que suma cada técnico al almacenamiento de la empresa. */
@@ -95,6 +100,7 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
       maxAssets: 100,
       maxPreventivePlans: 10,
       maxSupervisorsPerArea: 1,
+      maxAdmins: 1,
       storageGb: 5,
       storageGbPerAgent: 0,
       aiActionsPerMonth: 0,
@@ -128,6 +134,7 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
       maxAssets: 2000,
       maxPreventivePlans: null,
       maxSupervisorsPerArea: 1,
+      maxAdmins: 2,
       storageGb: 50,
       storageGbPerAgent: 2,
       aiActionsPerMonth: 500,
@@ -161,6 +168,7 @@ export const PLAN_CATALOG: readonly PlanDefinition[] = [
       maxAssets: null,
       maxPreventivePlans: null,
       maxSupervisorsPerArea: 3,
+      maxAdmins: 4,
       storageGb: 1024,
       storageGbPerAgent: 0,
       aiActionsPerMonth: 5000,
@@ -222,6 +230,7 @@ export const UNLIMITED_ENTITLEMENTS: Entitlements = {
     maxAssets: null,
     maxPreventivePlans: null,
     maxSupervisorsPerArea: null,
+    maxAdmins: null,
     storageGb: null,
     storageGbPerAgent: 0,
     aiActionsPerMonth: null,
@@ -236,6 +245,11 @@ export type LimitsOverride = z.infer<typeof limitsOverride>;
 /** El del catálogo, para los planes guardados antes de que existiera el límite. */
 function defaultSupervisorsPerArea(code: string): number {
   return PLAN_CATALOG.find((plan) => plan.code === code)?.limits.maxSupervisorsPerArea ?? 1;
+}
+
+/** El del catálogo, para los planes guardados antes de que existiera el límite. */
+export function defaultMaxAdmins(code: string): number {
+  return PLAN_CATALOG.find((plan) => plan.code === code)?.limits.maxAdmins ?? 1;
 }
 
 /** Cuántos supervisores admite cada área; `null` = sin límite. */
@@ -253,6 +267,7 @@ export function resolveEntitlements(
   const limits = { ...plan.limits };
   // `null` es «sin límite»: solo se completa lo que falta.
   if (limits.maxSupervisorsPerArea === undefined) limits.maxSupervisorsPerArea = defaultSupervisorsPerArea(plan.code);
+  if (limits.maxAdmins === undefined) limits.maxAdmins = defaultMaxAdmins(plan.code);
   for (const [key, value] of Object.entries(limitOverride)) {
     if (value !== undefined) (limits as Record<string, unknown>)[key] = value;
   }
@@ -265,11 +280,12 @@ export function resolveEntitlements(
 
 // ── Límites y uso ─────────────────────────────────────────────
 
-export const LIMIT_KEYS = ["agents", "areas", "assets", "preventivePlans", "storage", "aiActions"] as const;
+export const LIMIT_KEYS = ["agents", "admins", "areas", "assets", "preventivePlans", "storage", "aiActions"] as const;
 export type LimitKey = (typeof LIMIT_KEYS)[number];
 
 export const LIMIT_LABELS: Record<LimitKey, string> = {
   agents: "Técnicos",
+  admins: "Administradores",
   areas: "Áreas",
   assets: "Activos",
   preventivePlans: "Planes preventivos",
@@ -288,6 +304,8 @@ export function limitFor(key: LimitKey, ent: Entitlements, agents = 0): number |
   switch (key) {
     case "agents":
       return l.maxAgents;
+    case "admins":
+      return l.maxAdmins ?? null;
     case "areas":
       return l.maxAreas;
     case "assets":

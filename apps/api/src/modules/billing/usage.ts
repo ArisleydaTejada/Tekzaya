@@ -20,21 +20,28 @@ import { currentEntitlements } from "./entitlements";
  */
 
 /**
- * Técnico = quien no es solicitante, ni supervisor de área, y no está
- * desactivado. Una invitación pendiente ya ocupa su lugar: si no, se podría
- * invitar a cualquier número de personas y pasar el límite cuando aceptaran.
- * Los administradores cuentan: también atienden. Los solicitantes son
- * ilimitados, y los supervisores tienen su propio tope por área.
+ * Técnico = quien no es solicitante, ni administrador, ni supervisor de área, y
+ * no está desactivado. Una invitación pendiente ya ocupa su lugar: si no, se
+ * podría invitar a cualquier número de personas y pasar el límite cuando
+ * aceptaran. Los solicitantes son ilimitados; los administradores y los
+ * supervisores tienen su propio tope.
  */
 export const AGENT_FILTER = {
-  role: { $ne: "requester" },
+  role: { $nin: ["requester", "admin"] },
   status: { $ne: "disabled" },
   isAreaSupervisor: { $ne: true },
 } as const;
 
 /** Si una persona ocupa un lugar de técnico (la misma regla que `AGENT_FILTER`). */
 export function occupiesAgentSeat(user: { role?: string | null; status?: string | null; isAreaSupervisor?: boolean | null }): boolean {
-  return user.role !== "requester" && user.status !== "disabled" && user.isAreaSupervisor !== true;
+  return user.role !== "requester" && user.role !== "admin" && user.status !== "disabled" && user.isAreaSupervisor !== true;
+}
+
+/** Administradores que ocupan lugar: los invitados también, como los técnicos. */
+export const ADMIN_FILTER = { role: "admin", status: { $ne: "disabled" } } as const;
+
+export function occupiesAdminSeat(user: { role?: string | null; status?: string | null }): boolean {
+  return user.role === "admin" && user.status !== "disabled";
 }
 
 /** Mes del contador de consumo: `2026-11`. */
@@ -58,6 +65,8 @@ export async function countUsage(key: LimitKey): Promise<number> {
   switch (key) {
     case "agents":
       return User.countDocuments(AGENT_FILTER);
+    case "admins":
+      return User.countDocuments(ADMIN_FILTER);
     case "areas":
       return Area.countDocuments({ isActive: { $ne: false } });
     case "assets":

@@ -275,7 +275,13 @@ export const billingAccount = z.object({
   state: billingState,
   /** Hasta cuándo se mantienen los límites del plan anterior tras bajar (§4.4). */
   downgradeGraceUntil: z.string().nullable(),
-  /** Controles de la demostración (§7.7) mientras la consola (F5) no existe. */
+  /**
+   * La empresa está en su prueba gratis: solo entonces se ven los avisos de que
+   * el cobro es simulado y las tarjetas de prueba. Con un plan pagado, el pago se
+   * presenta como uno real.
+   */
+  demoMode: z.boolean(),
+  /** Controles de la demostración (§7.7), también solo durante la prueba. */
   demoControls: z.boolean(),
 });
 export type BillingAccount = z.infer<typeof billingAccount>;

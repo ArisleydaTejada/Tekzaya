@@ -36,6 +36,10 @@ export async function backfillPlanLimits(): Promise<void> {
       { code: definition.code, "limits.maxSupervisorsPerArea": { $exists: false } },
       { $set: { "limits.maxSupervisorsPerArea": definition.limits.maxSupervisorsPerArea ?? 1 } },
     );
+    await Plan.updateOne(
+      { code: definition.code, "limits.maxAdmins": { $exists: false } },
+      { $set: { "limits.maxAdmins": definition.limits.maxAdmins ?? 1 } },
+    );
   }
   invalidatePlanCache();
 }

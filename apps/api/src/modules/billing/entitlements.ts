@@ -56,7 +56,7 @@ export async function entitlementsOf(tenantId: Types.ObjectId | string): Promise
 /** El más generoso de cada límite; `null` es "sin límite" y gana siempre. */
 function withGraceLimits(limits: PlanLimits, previous: Partial<PlanLimits>): PlanLimits {
   const merged = { ...limits } as Record<string, number | null>;
-  for (const key of ["maxAgents", "maxAreas", "maxAssets", "maxPreventivePlans", "maxSupervisorsPerArea", "storageGb", "aiActionsPerMonth"] as const) {
+  for (const key of ["maxAgents", "maxAreas", "maxAssets", "maxPreventivePlans", "maxSupervisorsPerArea", "maxAdmins", "storageGb", "aiActionsPerMonth"] as const) {
     const before = previous[key];
     const now = merged[key];
     if (before === undefined || now === null) continue;

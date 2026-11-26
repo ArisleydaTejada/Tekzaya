@@ -2,8 +2,9 @@ import { CARD_BRAND_LABELS, formatUsd, INVOICE_STATUS_LABELS, type InvoiceView }
 
 /**
  * PDF de una factura de demostración (plan SaaS §7.5), escrito a mano: una sola
- * página con las fuentes estándar de PDF, sin dependencias. Lleva siempre la
- * leyenda "Documento de demostración sin validez fiscal".
+ * página con las fuentes estándar de PDF, sin dependencias. Solo en modo prueba
+ * (empresa en su prueba gratis) lleva la leyenda "Documento de demostración sin
+ * validez fiscal"; con un plan pagado se presenta como una factura normal.
  */
 
 export const INVOICE_DISCLAIMER = "Documento de demostración sin validez fiscal";
@@ -94,9 +95,11 @@ export interface InvoicePdfInput {
   invoice: InvoiceView;
   company: { name: string; slug: string };
   timeZone: string;
+  /** Modo prueba: título, franja y notas de demostración. */
+  demo?: boolean;
 }
 
-export function invoicePdf({ invoice, company, timeZone }: InvoicePdfInput): Buffer {
+export function invoicePdf({ invoice, company, timeZone, demo = false }: InvoicePdfInput): Buffer {
   const date = new Intl.DateTimeFormat("es", { day: "numeric", month: "long", year: "numeric", timeZone });
   const page = new Page();
   const left = 56;
@@ -104,13 +107,17 @@ export function invoicePdf({ invoice, company, timeZone }: InvoicePdfInput): Buf
   let y = 790;
 
   page.text(left, y, "Tekzaya", { font: "F2", size: 22, color: "0.35 0.28 0.62" });
-  page.text(330, y + 4, "FACTURA DE DEMOSTRACIÓN", { font: "F2", size: 12 });
+  page.text(demo ? 330 : 470, y + 4, demo ? "FACTURA DE DEMOSTRACIÓN" : "FACTURA", { font: "F2", size: 12 });
   y -= 34;
 
-  // La leyenda va arriba y en una franja: no hay forma de confundir el documento.
-  page.rect(left, y - 8, right - left, 26, "1 0.93 0.8");
-  page.text(left + 12, y, INVOICE_DISCLAIMER, { font: "F2", size: 12, color: "0.55 0.3 0" });
-  y -= 44;
+  if (demo) {
+    // La leyenda va arriba y en una franja: no hay forma de confundir el documento.
+    page.rect(left, y - 8, right - left, 26, "1 0.93 0.8");
+    page.text(left + 12, y, INVOICE_DISCLAIMER, { font: "F2", size: 12, color: "0.55 0.3 0" });
+    y -= 44;
+  } else {
+    y -= 10;
+  }
 
   const facts: [string, string][] = [
     ["Número", invoice.number],
@@ -149,9 +156,13 @@ export function invoicePdf({ invoice, company, timeZone }: InvoicePdfInput): Buf
   page.textRight(right, y, formatUsd(invoice.total), 12);
   y -= 50;
 
-  page.text(left, y, "Modo demostración: no se realizan cobros reales.", { size: 9, color: "0.42 0.4 0.47" });
-  page.text(left, y - 13, "Tekzaya es un proyecto académico; este documento no es una factura legal.", { size: 9, color: "0.42 0.4 0.47" });
-  page.text(left, 40, INVOICE_DISCLAIMER, { size: 8, color: "0.55 0.3 0" });
+  if (demo) {
+    page.text(left, y, "Modo demostración: no se realizan cobros reales.", { size: 9, color: "0.42 0.4 0.47" });
+    page.text(left, y - 13, "Tekzaya es un proyecto académico; este documento no es una factura legal.", { size: 9, color: "0.42 0.4 0.47" });
+    page.text(left, 40, INVOICE_DISCLAIMER, { size: 8, color: "0.55 0.3 0" });
+  } else {
+    page.text(left, y, "Gracias por confiar en Tekzaya.", { size: 9, color: "0.42 0.4 0.47" });
+  }
 
   return assemble(page.content());
 }

@@ -84,6 +84,7 @@ const limitText = (value: number | null, one: string, many: string) =>
 
               <ul class="mt-6 flex flex-col gap-2 text-[0.9375rem]">
                 <li class="font-semibold">{limitText(plan.limits.maxAgents, "técnico", "técnicos")}</li>
+                <li>{limitText(plan.limits.maxAdmins ?? null, "administrador", "administradores")}</li>
                 <li>Solicitantes ilimitados</li>
                 <li>{limitText(plan.limits.maxAreas, "área", "áreas")}</li>
                 <li>{limitText(plan.limits.maxAssets, "activo", "activos")}</li>

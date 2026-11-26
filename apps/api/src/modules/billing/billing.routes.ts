@@ -24,6 +24,7 @@ import {
   cancelSubscription,
   checkout,
   demoControlsEnabled,
+  inDemoMode,
   parseInvoiceNumber,
   payInvoice,
   quote,
@@ -93,7 +94,9 @@ router.get("/billing/invoices/:number/pdf", requireAdmin, async (req, res) => {
   const view = toInvoiceView(invoice);
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `inline; filename="${view.number}.pdf"`);
-  res.send(invoicePdf({ invoice: view, company: { name: tenant.name, slug: tenant.slug }, timeZone: tenant.timezone }));
+  res.send(
+    invoicePdf({ invoice: view, company: { name: tenant.name, slug: tenant.slug }, timeZone: tenant.timezone, demo: inDemoMode(tenant) }),
+  );
 });
 
 // ── Controles de la demostración (§7.7) ──────────────────────

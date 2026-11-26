@@ -409,6 +409,7 @@ function Actions({ data }: { data: TenantDetail }) {
 
 const LIMIT_FIELDS = [
   { key: "maxAgents", label: "Técnicos" },
+  { key: "maxAdmins", label: "Administradores" },
   { key: "maxAreas", label: "Áreas" },
   { key: "maxAssets", label: "Activos" },
   { key: "aiActionsPerMonth", label: "Acciones de IA al mes" },
@@ -426,6 +427,7 @@ function LimitsForm({ data }: { data: TenantDetail }) {
 
   const initial: Record<LimitField, string> = {
     maxAgents: textOf(current.maxAgents),
+    maxAdmins: textOf(current.maxAdmins),
     maxAreas: textOf(current.maxAreas),
     maxAssets: textOf(current.maxAssets),
     aiActionsPerMonth: textOf(current.aiActionsPerMonth),

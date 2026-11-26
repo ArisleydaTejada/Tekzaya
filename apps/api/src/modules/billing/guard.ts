@@ -54,6 +54,7 @@ function describeLimit(key: LimitKey, limit: number): string {
   if (key === "storage") return `${amountOf(key, limit)} de adjuntos`;
   const noun: Record<Exclude<LimitKey, "storage">, string> = {
     agents: limit === 1 ? "técnico" : "técnicos",
+    admins: limit === 1 ? "administrador" : "administradores",
     areas: limit === 1 ? "área" : "áreas",
     assets: limit === 1 ? "activo" : "activos",
     preventivePlans: limit === 1 ? "plan preventivo activo" : "planes preventivos activos",

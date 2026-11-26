@@ -68,13 +68,14 @@ describe("sin plan asignado", () => {
 describe("técnicos", () => {
   beforeEach(async () => {
     await onPlan("basic");
-    // El fixture trae 5 técnicos (las 2 supervisoras no cuentan); se dejan 4 para quedar bajo el tope de 5.
+    // El fixture trae 4 técnicos (ni la administradora ni las 2 supervisoras cuentan);
+    // se dejan 3 para quedar bajo el tope de 5.
     await User.updateMany({ _id: fixture.users.employeeVentas.id }, { $set: { status: "disabled" } });
   });
 
   it("el técnico n.º 6 en Básico → 402 limit_reached; los solicitantes no cuentan", async () => {
     const admin = await loginAs(fixture.users.admin.email);
-    expect((await invite(admin, 5)).status).toBe(201);
+    for (const n of [4, 5]) expect((await invite(admin, n)).status).toBe(201);
 
     const sixth = await invite(admin, 6);
     expect(sixth.status).toBe(402);
@@ -87,7 +88,7 @@ describe("técnicos", () => {
 
   it("reactivar a alguien o sacarlo de solicitante también ocupa un lugar", async () => {
     const admin = await loginAs(fixture.users.admin.email);
-    expect((await invite(admin, 5)).status).toBe(201);
+    for (const n of [4, 5]) expect((await invite(admin, n)).status).toBe(201);
 
     const reactivate = await admin.patch(`/api/v1/users/${fixture.users.employeeVentas.id}`).send({ status: "active" });
     expect(reactivate.status).toBe(402);
@@ -107,7 +108,7 @@ describe("técnicos", () => {
 
   it("los supervisores no cuentan como técnicos, pero cada área admite uno en Básico", async () => {
     const admin = await loginAs(fixture.users.admin.email);
-    expect((await invite(admin, 5)).status).toBe(201);
+    for (const n of [4, 5]) expect((await invite(admin, n)).status).toBe(201);
     // Con los 5 técnicos ocupados, un supervisor todavía entra… en un área sin supervisor.
     const area = await Area.create({ name: "Mantenimiento", color: "#123456" });
     const supervisor = await admin
@@ -253,10 +254,33 @@ describe("cupo de IA", () => {
   });
 });
 
+describe("administradores", () => {
+  const inviteAdmin = (agent: request.Agent, n: number) =>
+    agent.post("/api/v1/users").send({ name: `Admin ${n}`, email: `admin${n}@tekzaya.test`, areaId: String(fixture.areas.it), role: "admin" });
+
+  it("no cuentan como técnicos y tienen su propio tope: 1 en Básico, 2 en Profesional, 4 en Empresa", async () => {
+    expect(PLAN_CATALOG.map((plan) => plan.limits.maxAdmins)).toEqual([1, 2, 4]);
+    await onPlan("basic");
+    const admin = await loginAs(fixture.users.admin.email);
+    const body = (await admin.get("/api/v1/billing").expect(200)).body;
+    expect(body.usage.find((row: { key: string }) => row.key === "agents").used).toBe(4);
+
+    const second = await inviteAdmin(admin, 2);
+    expect(second.status).toBe(402);
+    expect(second.body.error.message).toContain("1 administrador");
+    // Ascender a alguien también ocupa el lugar.
+    expect((await admin.patch(`/api/v1/users/${fixture.users.agentIt.id}`).send({ role: "admin" })).status).toBe(402);
+
+    await onPlan("pro");
+    expect((await inviteAdmin(admin, 2)).status).toBe(201);
+    expect((await inviteAdmin(admin, 3)).status).toBe(402);
+  });
+});
+
 describe("avisos al 80 % y al 100 %", () => {
   it("avisa a los administradores una sola vez por umbral", async () => {
-    // 5 técnicos de 7 (71 %): el 6.º cruza el 80 % y el 7.º llega al 100 %.
-    await onPlan("pro", { maxAgents: 7 });
+    // 4 técnicos de 6 (67 %): el 5.º cruza el 80 % y el 6.º llega al 100 %.
+    await onPlan("pro", { maxAgents: 6 });
     const admin = await loginAs(fixture.users.admin.email);
 
     await invite(admin, 1).expect(201);
@@ -278,7 +302,8 @@ describe("Plan y facturación", () => {
     expect(body.entitlements.planCode).toBe("basic");
     expect(body.subscription).toMatchObject({ planCode: "basic", status: "active" });
     expect(body.plans.map((p: { code: string }) => p.code)).toEqual(["basic", "pro", "enterprise"]);
-    expect(body.usage.find((row: { key: string }) => row.key === "agents")).toMatchObject({ used: 5, limit: 5 });
+    expect(body.usage.find((row: { key: string }) => row.key === "agents")).toMatchObject({ used: 4, limit: 5 });
+    expect(body.usage.find((row: { key: string }) => row.key === "admins")).toMatchObject({ used: 1, limit: 1 });
     expect(body.billingMode).toBe("simulated");
 
     const supervisor = await loginAs(fixture.users.supIt.email);

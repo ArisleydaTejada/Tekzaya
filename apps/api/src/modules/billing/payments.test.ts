@@ -87,8 +87,12 @@ async function tenant() {
 }
 
 /** El fixture tiene 5 técnicos (las supervisoras no cuentan): con uno más, el Básico se queda corto. */
+/** El fixture trae 4 técnicos (la administradora no cuenta): con estos dos son 6, uno más de lo que admite el Básico. */
 const sixthAgent = () =>
-  User.create({ name: "Sexto Técnico", email: "sexto@example.com", areaId: fixture.areas.it, role: "employee", status: "active" });
+  User.create([
+    { name: "Quinto Técnico", email: "quinto@example.com", areaId: fixture.areas.it, role: "employee", status: "active" },
+    { name: "Sexto Técnico", email: "sexto@example.com", areaId: fixture.areas.it, role: "employee", status: "active" },
+  ]);
 
 const newTicket = (agent: request.Agent) =>
   agent.post("/api/v1/tickets").send({
@@ -458,7 +462,7 @@ describe("el trabajo diario y las facturas", () => {
     expect(await Invoice.countDocuments({ kind: "renewal" })).toBe(2);
   });
 
-  it("el PDF lleva la leyenda de demostración", async () => {
+  it("el PDF de una empresa con plan pagado sale sin la leyenda de demostración", async () => {
     const agent = await admin();
     await buy(agent, CARDS.ok);
     const pdf = await agent
@@ -473,7 +477,7 @@ describe("el trabajo diario y las facturas", () => {
     expect(pdf.headers["content-type"]).toContain("application/pdf");
     const text = (pdf.body as Buffer).toString("latin1");
     expect(text.startsWith("%PDF-1.4")).toBe(true);
-    expect(text).toContain("Documento de demostración sin validez fiscal");
+    expect(text).not.toContain("Documento de demostración sin validez fiscal");
     expect(text).toContain("FAC-0001");
   });
 

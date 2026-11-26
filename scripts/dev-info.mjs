@@ -13,8 +13,10 @@ const sections = [
     "Aplicaciones",
     [
       ["Landing", "http://localhost:4321"],
-      ["App (login y tablero) · empresa demo", "http://localhost:5173"],
-      ["App · empresa beta", "http://beta.localhost:5173"],
+      ["App · Tekzaya (Empresa)", "http://localhost:5173"],
+      ["App · Riot Games (Profesional)", "http://riot.localhost:5173"],
+      ["App · Epic Games (Básico)", "http://epic.localhost:5173"],
+      ["App · Beta Industrial (Básico, en prueba)", "http://beta.localhost:5173"],
       ["Consola de plataforma", "http://localhost:5175"],
       ["API", "http://localhost:4000/api/v1"],
       ["Correo (Mailpit)", "http://localhost:8025"],
@@ -27,7 +29,7 @@ const sections = [
       ["Supervisor de IT", "daury.guzman@tekzaya.com"],
       ["Técnico de IT", "luis.fernandez@tekzaya.com"],
       ["Solicitante", "lucia.herrera@tekzaya.com"],
-      ["En beta, las mismas con", "@beta.com"],
+      ["En las otras, las mismas con", "@riot.com · @epicgames.com · @beta.com"],
     ],
   ],
   [

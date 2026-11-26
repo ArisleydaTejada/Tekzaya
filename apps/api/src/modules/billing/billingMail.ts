@@ -35,7 +35,7 @@ export async function notifyBillingAdmins(tenant: TenantDoc, notice: BillingNoti
             title: notice.title,
             paragraphs: notice.paragraphs,
             ...(notice.action ? { action: { label: notice.action, url } } : {}),
-            footnote: "Modo demostración: no se realizan cobros reales.",
+            ...(tenant.status === "trialing" ? { footnote: "Modo demostración: no se realizan cobros reales." } : {}),
           }),
         ),
       ),

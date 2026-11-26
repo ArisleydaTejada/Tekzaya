@@ -25,7 +25,7 @@ import { DemoControlsSection, InvoicesSection, PendingPayment, SubscriptionSecti
 /**
  * Administración → Plan y facturación (plan SaaS §4.5 y §7): el plan actual, el
  * uso frente a los límites, los planes para comparar y elegir, la suscripción,
- * las facturas y, fuera de producción, los controles de la demostración.
+ * las facturas y, en modo prueba, los controles de la demostración.
  */
 
 const STATUS_LABEL: Record<SubscriptionStatus, string> = {
@@ -63,10 +63,10 @@ export function PlanFacturacionTab() {
       {account.data && <SubscriptionSection account={account.data} />}
       <UsageSection rows={data.usage} />
       <PlansSection data={data} />
-      {account.data && <InvoicesSection invoices={account.data.invoices} />}
+      {account.data && <InvoicesSection invoices={account.data.invoices} demoMode={account.data.demoMode} />}
       {account.data?.demoControls && <DemoControlsSection account={account.data} />}
-      {/* §7.2: en todas las pantallas de facturación. */}
-      <DemoModeNotice />
+      {/* §7.2: solo en modo prueba (empresa en su prueba gratis). */}
+      {account.data?.demoMode && <DemoModeNotice />}
     </div>
   );
 }
@@ -213,7 +213,7 @@ function PlansSection({ data }: { data: BillingOverview }) {
         ))}
       </ul>
       <p className="mt-3 text-xs text-[var(--content-ink-dim)]">
-        El cambio se confirma en la página de pago simulado. A mitad de período se cobra o se acredita solo la diferencia de los
+        El cambio se confirma en la página de pago. A mitad de período se cobra o se acredita solo la diferencia de los
         días que faltan.
       </p>
     </section>
@@ -261,6 +261,13 @@ function PlanCard({ plan, data, interval }: { plan: PlanDefinition; data: Billin
       <ul className="mt-4 flex flex-col gap-1.5 text-sm text-[var(--content-ink)]">
         <li>Tickets + Mantenimiento</li>
         <li className="font-medium">{plan.limits.maxAgents === null ? "Técnicos sin límite" : `Hasta ${plan.limits.maxAgents} técnicos`}</li>
+        <li>
+          {plan.limits.maxAdmins == null
+            ? "Administradores sin límite"
+            : plan.limits.maxAdmins === 1
+              ? "1 administrador"
+              : `Hasta ${plan.limits.maxAdmins} administradores`}
+        </li>
         <li>Solicitantes ilimitados</li>
         <li>{plan.limits.maxAreas === null ? "Áreas ilimitadas" : `${plan.limits.maxAreas} áreas`}</li>
         <li>{plan.limits.maxAssets === null ? "Activos ilimitados" : `${formatCount(plan.limits.maxAssets)} activos`}</li>

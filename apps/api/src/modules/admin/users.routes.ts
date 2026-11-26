@@ -24,7 +24,7 @@ import { notify, supervisorsOf } from "../notifications/notifications.service";
 import { routeParam, type TicketDoc } from "../tickets/ticket.access";
 import { applyStatusChange, recordSystemEvent } from "../tickets/ticket.lifecycle";
 import { assertSupervisorSlot, assertWithinLimit, checkLimitAlerts } from "../billing/guard";
-import { occupiesAgentSeat } from "../billing/usage";
+import { occupiesAdminSeat, occupiesAgentSeat } from "../billing/usage";
 import { issueAccessLink, sendAccessLinkMail } from "./accessLinks.service";
 
 const router = Router();
@@ -147,6 +147,9 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
   // supervisor, uno de los supervisores que admite el área.
   const isAgent = occupiesAgentSeat({ role: input.role, isAreaSupervisor: input.isAreaSupervisor });
   if (isAgent) await assertWithinLimit("agents");
+  // Los administradores no son técnicos: tienen su propio tope por plan.
+  const isAdmin = occupiesAdminSeat({ role: input.role });
+  if (isAdmin) await assertWithinLimit("admins");
   if (input.isAreaSupervisor && input.role !== "requester") await assertSupervisorSlot(input.areaId);
 
   // Nace "invitada" y sin contraseña: la elige la persona al abrir el enlace, así
@@ -165,6 +168,7 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
   await sendAccessLinkMail({ name: input.name, email }, link, "invite");
   const [user] = await listAdminUsers({ _id: created._id });
   if (isAgent) await checkLimitAlerts("agents");
+  if (isAdmin) await checkLimitAlerts("admins");
 
   res.status(201).json({ user, link });
 });
@@ -255,6 +259,8 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
     occupiesAgentSeat({ role: user.get("role"), status: user.get("status"), isAreaSupervisor: user.get("isAreaSupervisor") });
   const supervises = () => user.get("isAreaSupervisor") === true && user.get("status") !== "disabled";
   const wasAgent = occupiesSeat();
+  const adminSeat = () => occupiesAdminSeat({ role: user.get("role"), status: user.get("status") });
+  const wasAdmin = adminSeat();
   const supervisedArea = supervises() ? String(user.get("areaId")) : null;
 
   // Quedarse sin administrador deja el sistema sin quien lo administre, y no hay
@@ -354,6 +360,9 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
   // vuelve a dar un lugar de técnico.
   const becomesAgent = !wasAgent && occupiesSeat();
   if (becomesAgent) await assertWithinLimit("agents");
+  // Hacer administrador a alguien, o reactivar a uno, ocupa un lugar de administrador.
+  const becomesAdmin = !wasAdmin && adminSeat();
+  if (becomesAdmin) await assertWithinLimit("admins");
   // Pasar a supervisar un área (o reactivar a quien la supervisaba) ocupa uno de sus lugares.
   if (supervises() && supervisedArea !== String(user.get("areaId"))) {
     await assertSupervisorSlot(user.get("areaId") as Types.ObjectId, user._id);
@@ -361,6 +370,7 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
 
   await user.save();
   if (becomesAgent) await checkLimitAlerts("agents");
+  if (becomesAdmin) await checkLimitAlerts("admins");
   const [updated] = await listAdminUsers({ _id: user._id });
   res.json({ user: updated, releasedTickets: released });
 });
