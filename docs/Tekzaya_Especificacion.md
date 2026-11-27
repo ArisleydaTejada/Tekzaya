@@ -8,7 +8,7 @@
 | Versión del documento | 1.4 (lectura de conversaciones por el área, Reportes con gráficas y lista de tickets filtrable, fusión de duplicados, detección de incidentes con IA y tablero sin gráficas) |
 | Fecha | 25 de septiembre de 2026 |
 | Fase cubierta en detalle | Fase 1: Gestión de tickets de soporte |
-| Documento de origen | `tekzaya.md` + imágenes de `ideas_diseno/` |
+| Documento de origen | Documento original del proyecto e imágenes de referencia (ya retirados del repositorio) |
 
 ---
 
@@ -738,7 +738,7 @@ Sirve para los casos en que **varias personas reportan lo mismo** y llegan ticke
 
 ### 7.8 Reportes
 
-Basada en `ideas_diseno/reports.png`. Es una sección propia de la barra lateral, disponible para **todos los roles**, que permite **construir gráficas a medida**: el usuario elige qué quiere medir, cómo agruparlo y con qué tipo de gráfica verlo.
+Es una sección propia de la barra lateral, disponible para **todos los roles**, que permite **construir gráficas a medida**: el usuario elige qué quiere medir, cómo agruparlo y con qué tipo de gráfica verlo.
 
 **Diferencia con el tablero (7.2):** el tablero es una vista rápida **sin gráficas** (4 tarjetas y listas cortas), pensada para el día a día. Reportes concentra **todas las gráficas** y es un **constructor libre** para responder preguntas concretas (*"¿qué categoría consume más tiempo de resolución en el último trimestre?"*) y guardar el resultado. Además incluye, debajo de las gráficas, la **lista detallada de todos los tickets** del período con filtros avanzados (7.8.9).
 

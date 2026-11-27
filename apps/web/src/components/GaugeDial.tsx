@@ -43,7 +43,7 @@ export interface GaugeDialProps {
 }
 
 /**
- * Dial claro en los colores de la marca (referencia: docs/ideas_diseno/dial.png): una línea
+ * Dial claro en los colores de la marca: una línea
  * fina en degradado recorre todo el arco y una banda suave se llena hasta el valor. Sin
  * esfera oscura ni aguja: en una pantalla clara, el bloque negro pesaba más que la cifra.
  */

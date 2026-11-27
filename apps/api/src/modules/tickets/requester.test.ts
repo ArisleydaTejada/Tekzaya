@@ -16,7 +16,7 @@ import {
 } from "../../test/fixtures";
 
 /**
- * Rol solicitante (docs/PLAN_ROL_SOLICITANTE.md). El riesgo es la fuga: pertenece
+ * Rol solicitante (docs/DOCUMENTACION_TECNICA.md §13.2). El riesgo es la fuga: pertenece
  * a IT pero no la atiende, así que nada de lo que IT trabaja debe llegarle.
  * Los solicitantes se crean aquí y no en el fixture común para no mover los
  * conteos de las demás pruebas.

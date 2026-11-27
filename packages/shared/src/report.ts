@@ -927,7 +927,7 @@ export function measuresForScope(scope: z.infer<typeof statsScope>): MeasureKey[
  * Lo que un solicitante puede medir: cuánto pidió, cómo avanzó y cómo calificó.
  * Fuera queda la trastienda del área que lo atiende —SLA, IA, carga, notas,
  * fusiones— y lo que él no hace, como crear en nombre de otros
- * (docs/PLAN_ROL_SOLICITANTE.md).
+ * (docs/DOCUMENTACION_TECNICA.md §13.2).
  */
 export const REQUESTER_MEASURES: readonly MeasureKey[] = [
   "created",

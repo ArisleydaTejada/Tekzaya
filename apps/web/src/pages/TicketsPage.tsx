@@ -93,7 +93,7 @@ const TABS: { scope: TicketScope; label: string }[] = [
   { scope: "all", label: "Todos" },
 ];
 
-/** El solicitante no atiende su área: solo sigue lo que pidió (docs/PLAN_ROL_SOLICITANTE.md). */
+/** El solicitante no atiende su área: solo sigue lo que pidió (docs/DOCUMENTACION_TECNICA.md §13.2). */
 const REQUESTER_TABS: { scope: TicketScope; label: string }[] = [
   { scope: "mine", label: "Mis solicitudes" },
   { scope: "settled", label: "Resueltas" },

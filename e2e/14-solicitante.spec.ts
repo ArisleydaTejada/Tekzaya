@@ -2,7 +2,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { ACCOUNTS, storageStateOf, type Role } from "./accounts";
 
 /**
- * Recorrido 14 · El solicitante (docs/PLAN_ROL_SOLICITANTE.md).
+ * Recorrido 14 · El solicitante (docs/DOCUMENTACION_TECNICA.md §13.2).
  *
  * Lucía es de Ventas pero no atiende Ventas: solo pide ayuda y sigue lo suyo.
  * Crea un ticket hacia IT, no puede elegir un área que no atiende tickets, ve la

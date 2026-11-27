@@ -379,7 +379,7 @@ describe("§7.5 · Unirme", () => {
   });
 });
 
-describe("Rol solicitante (docs/PLAN_ROL_SOLICITANTE.md)", () => {
+describe("Rol solicitante (docs/DOCUMENTACION_TECNICA.md §13.2)", () => {
   const solicitanteIT: Actor = { ...empleadoIT, id: "u-sol-it", role: "requester" };
   /** Ticket de otra persona dirigido a IT: el área del solicitante. */
   const ajenoDeSuArea = ticketIT;

@@ -311,7 +311,7 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
       );
     }
     // Pasar a solicitante con tickets asignados los dejaría sin nadie que los
-    // atienda: primero hay que reasignarlos (docs/PLAN_ROL_SOLICITANTE.md §6).
+    // atienda: primero hay que reasignarlos (docs/DOCUMENTACION_TECNICA.md §13.2).
     if (!wasRequester) {
       const assigned = await Ticket.countDocuments({
         assigneeIds: user._id,

@@ -87,7 +87,7 @@ export const SLA_STATE_LABEL: Record<SlaState, string> = {
 // "supervisor de área" = employee + isAreaSupervisor,
 // "supervisor de RRHH" = employee + isAreaSupervisor + hasGlobalReadAccess.
 // "solicitante" = requester: pertenece a un área pero no la atiende; solo crea
-// tickets y sigue los suyos (docs/PLAN_ROL_SOLICITANTE.md).
+// tickets y sigue los suyos (docs/DOCUMENTACION_TECNICA.md §13.2).
 export const ROLES = ["employee", "requester", "admin"] as const;
 export const role = z.enum(ROLES);
 export type Role = z.infer<typeof role>;

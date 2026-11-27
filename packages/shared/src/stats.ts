@@ -86,7 +86,7 @@ export type PersonalKpis = z.infer<typeof personalKpis>;
 
 /**
  * Las 4 tarjetas del solicitante: solo sus propias solicitudes, las que pidió o
- * creó (docs/PLAN_ROL_SOLICITANTE.md, S3).
+ * creó (docs/DOCUMENTACION_TECNICA.md §13.2).
  */
 export const requesterKpis = z.object({
   kind: z.literal("requester"),

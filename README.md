@@ -180,14 +180,13 @@ apps/
 packages/
   shared/     Contrato Zod, motor de permisos y motor de SLA (lo usan los dos lados)
 e2e/          Recorridos de la defensa y accesibilidad (Playwright + axe)
-docs/         Especificación, plan de desarrollo, diseño y guía de la presentación
+docs/         Especificación, documentación técnica, diseño y guía de la presentación
 ```
 
 Documentación:
 
 - [`docs/GUIA_DE_USUARIO.md`](docs/GUIA_DE_USUARIO.md): guía para usuarios no técnicos (roles, pantallas, plazos, mantenimiento, IA y preguntas frecuentes).
 - [`docs/Tekzaya_Especificacion.md`](docs/Tekzaya_Especificacion.md): qué hace el producto y por qué.
-- [`docs/PLAN_DESARROLLO.md`](docs/PLAN_DESARROLLO.md): fases, decisiones tomadas y su porqué (módulo 1).
-- [`docs/PLAN_MODULO2_ACTIVOS.md`](docs/PLAN_MODULO2_ACTIVOS.md): plan y decisiones del módulo de mantenimiento de activos.
+- [`docs/DOCUMENTACION_TECNICA.md`](docs/DOCUMENTACION_TECNICA.md): arquitectura, multiempresa, planes, cobro, módulos y decisiones técnicas con su porqué.
 - [`docs/PRESENTACION.md`](docs/PRESENTACION.md): guía rápida para la defensa.
 - [`docs/DESIGN.md`](docs/DESIGN.md): sistema de diseño.
