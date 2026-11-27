@@ -138,37 +138,53 @@ function usageAmount(key: string, value: number): string {
   return key === "storage" ? `${formatCount(Math.round((value / GB) * 10) / 10)} GB` : formatCount(value);
 }
 
+function UsageMeter({ label, used, limit, unitKey = "" }: { label: string; used: number; limit: number | null; unitKey?: string }) {
+  const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
+
+  return (
+    <li>
+      <div className="flex justify-between gap-2 text-sm">
+        <span className="text-[var(--content-ink)]">{label}</span>
+        <span className="tabular text-[var(--content-ink-dim)]">
+          {usageAmount(unitKey, used)} {limit === null ? "· sin límite" : `de ${usageAmount(unitKey, limit)}`}
+        </span>
+      </div>
+      {limit !== null && (
+        <div
+          role="meter"
+          aria-label={label}
+          aria-valuemin={0}
+          aria-valuemax={limit}
+          aria-valuenow={Math.min(used, limit)}
+          className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--content-bg)]"
+        >
+          <div className={`h-full rounded-full ${pct >= 100 ? "bg-red" : pct >= 80 ? "bg-amber" : "bg-accent"}`} style={{ width: `${pct}%` }} />
+        </div>
+      )}
+    </li>
+  );
+}
+
 function UsageCard({ data }: { data: TenantDetail }) {
+  const { supervisors } = data;
+
   return (
     <Card title="Uso frente a límites">
       <ul className="grid gap-3 sm:grid-cols-2">
-        {data.usage.map((row) => {
-          const pct = row.limit ? Math.min(100, (row.used / row.limit) * 100) : 0;
-
-          return (
-            <li key={row.key}>
-              <div className="flex justify-between gap-2 text-sm">
-                <span className="text-[var(--content-ink)]">{row.label}</span>
-                <span className="tabular text-[var(--content-ink-dim)]">
-                  {usageAmount(row.key, row.used)} {row.limit === null ? "· sin límite" : `de ${usageAmount(row.key, row.limit)}`}
-                </span>
-              </div>
-              {row.limit !== null && (
-                <div
-                  role="meter"
-                  aria-label={row.label}
-                  aria-valuemin={0}
-                  aria-valuemax={row.limit}
-                  aria-valuenow={Math.min(row.used, row.limit)}
-                  className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--content-bg)]"
-                >
-                  <div className={`h-full rounded-full ${pct >= 100 ? "bg-red" : pct >= 80 ? "bg-amber" : "bg-accent"}`} style={{ width: `${pct}%` }} />
-                </div>
-              )}
-            </li>
-          );
-        })}
+        {data.usage.map((row) => (
+          <UsageMeter key={row.key} label={row.label} used={row.used} limit={row.limit} unitKey={row.key} />
+        ))}
       </ul>
+      <h3 className="mt-5 text-sm font-semibold text-[var(--content-ink)]">Supervisores por área</h3>
+      {supervisors.areas.length ? (
+        <ul className="mt-2 grid gap-3 sm:grid-cols-2">
+          {supervisors.areas.map((area) => (
+            <UsageMeter key={area.name} label={`Supervisores · ${area.name}`} used={area.used} limit={supervisors.limit} />
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-sm text-[var(--content-ink-dim)]">La empresa no tiene áreas activas.</p>
+      )}
     </Card>
   );
 }

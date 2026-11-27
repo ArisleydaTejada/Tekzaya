@@ -30,7 +30,7 @@ import { advanceBillingClock, advanceToNextRenewal, endTrialNow, failNextRenewal
 import { currentEntitlements, invalidatePlanCache } from "../modules/billing/entitlements";
 import { refundInvoice, toInvoiceView } from "../modules/billing/payments.service";
 import { assignPlan, unitAmountOf } from "../modules/billing/subscription.service";
-import { usageSummary } from "../modules/billing/usage";
+import { supervisorUsage, usageSummary } from "../modules/billing/usage";
 import { runAsTenant } from "../tenancy/context";
 import { invalidateTenantCache } from "../tenancy/resolveTenant";
 import { snapshotsSince, tenantRows, weekOf } from "./metrics.service";
@@ -127,8 +127,8 @@ router.get("/tenants/:id", async (req, res) => {
       currentEntitlements(),
     ]);
     const plan = sub ? await Plan.findById(sub.planId).lean<PlanDefinition>() : null;
-    const usage = await usageSummary(ent);
-    return { admins, users, sub, plan, events, invoices, usage };
+    const [usage, supervisors] = await Promise.all([usageSummary(ent), supervisorUsage(ent)]);
+    return { admins, users, sub, plan, events, invoices, usage, supervisors };
   });
 
   const weeks = new Map<string, { tickets: number; workOrders: number; activeUsers: number }>();
@@ -174,6 +174,7 @@ router.get("/tenants/:id", async (req, res) => {
       detail: eventDetail(event),
     })),
     usage: body.usage.map((usage) => ({ key: usage.key, label: usage.label, used: usage.used, limit: usage.limit })),
+    supervisors: body.supervisors,
     activity: [...weeks.entries()].map(([week, value]) => ({ week, ...value })),
     invoices: body.invoices.map(toInvoiceView),
     notes: notes.map((note) => ({ id: String(note._id), author: note.author, body: note.body, at: note.at.toISOString() })),

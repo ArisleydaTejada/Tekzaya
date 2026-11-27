@@ -205,6 +205,11 @@ export const tenantDetail = z.object({
     .nullable(),
   events: z.array(subscriptionEventView),
   usage: z.array(z.object({ key: z.string(), label: z.string(), used: z.number(), limit: z.number().nullable() })),
+  /** El tope de supervisores es por área: uno por cada área activa. */
+  supervisors: z.object({
+    limit: z.number().nullable(),
+    areas: z.array(z.object({ name: z.string(), used: z.number() })),
+  }),
   activity: z.array(z.object({ week: z.string(), tickets: z.number(), workOrders: z.number(), activeUsers: z.number() })),
   invoices: z.array(invoiceView),
   notes: z.array(tenantNoteView),

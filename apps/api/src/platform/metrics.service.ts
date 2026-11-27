@@ -19,6 +19,7 @@ import { Tenant, type TenantDoc } from "../models/tenant.model";
 import { User } from "../models/user.model";
 import { WorkOrder } from "../models/maintenance.models";
 import { entitlementsOf } from "../modules/billing/entitlements";
+import { AGENT_FILTER } from "../modules/billing/usage";
 import { formatInvoiceNumber } from "@tekzaya/shared";
 
 /**
@@ -123,7 +124,7 @@ export async function computeKpis(now = new Date()): Promise<PlatformKpis> {
   const [trialing, trialsEndingThisWeek, agents, requesters, activeUsers30] = await Promise.all([
     Tenant.countDocuments({ status: "trialing", deletedAt: null }),
     Tenant.countDocuments({ status: "trialing", deletedAt: null, trialEndsAt: { $gte: now, $lte: weekAhead } }),
-    User.countDocuments({ role: { $ne: "requester" }, status: { $ne: "disabled" }, isAreaSupervisor: { $ne: true } }),
+    User.countDocuments(AGENT_FILTER),
     User.countDocuments({ role: "requester", status: { $ne: "disabled" } }),
     User.countDocuments({ status: "active", lastLoginAt: { $gte: new Date(now.getTime() - 30 * DAY_MS) } }),
   ]);
@@ -251,9 +252,25 @@ export async function tenantRows(options: TenantRowsOptions = {}, now = new Date
     Tenant.find(filter).sort({ createdAt: -1 }).lean<TenantDoc[]>(),
     Plan.find({}).select("code name").lean(),
     loadEvents(),
-    User.aggregate<{ _id: { tenantId: Types.ObjectId; requester: boolean }; n: number }>([
+    // Técnicos con la misma regla que el límite del plan (`AGENT_FILTER`): sin
+    // administradores ni supervisores, que tienen su propio tope.
+    User.aggregate<{ _id: Types.ObjectId; agents: number; requesters: number }>([
       { $match: { status: { $ne: "disabled" } } },
-      { $group: { _id: { tenantId: "$tenantId", requester: { $eq: ["$role", "requester"] } }, n: { $sum: 1 } } },
+      {
+        $group: {
+          _id: "$tenantId",
+          agents: {
+            $sum: {
+              $cond: [
+                { $and: [{ $not: [{ $in: ["$role", AGENT_FILTER.role.$nin] }] }, { $ne: ["$isAreaSupervisor", true] }] },
+                1,
+                0,
+              ],
+            },
+          },
+          requesters: { $sum: { $cond: [{ $eq: ["$role", "requester"] }, 1, 0] } },
+        },
+      },
     ]),
     Asset.aggregate<{ _id: Types.ObjectId; n: number }>([
       { $match: { status: { $ne: "retired" } } },
@@ -264,8 +281,7 @@ export async function tenantRows(options: TenantRowsOptions = {}, now = new Date
   ]);
   const planById = new Map(plans.map((plan) => [String(plan._id), plan]));
   const mrr = mrrStateAt(events, new Date(now.getTime() + 1));
-  const count = (tenantId: Types.ObjectId, requester: boolean) =>
-    userCounts.find((row) => String(row._id.tenantId) === String(tenantId) && row._id.requester === requester)?.n ?? 0;
+  const usersOf = (tenantId: Types.ObjectId) => userCounts.find((row) => String(row._id) === String(tenantId));
 
   const rows: TenantRow[] = [];
   for (const tenant of tenants) {
@@ -282,9 +298,9 @@ export async function tenantRows(options: TenantRowsOptions = {}, now = new Date
       planCode: plan?.code ?? null,
       planName: plan?.name ?? "Sin plan",
       status: tenant.status ?? "active",
-      agents: count(tenant._id, false),
+      agents: usersOf(tenant._id)?.agents ?? 0,
       agentLimit: ent.limits.maxAgents,
-      requesters: count(tenant._id, true),
+      requesters: usersOf(tenant._id)?.requesters ?? 0,
       assets: assetCounts.find((row) => String(row._id) === String(tenant._id))?.n ?? 0,
       mrr: mrr.get(String(tenant._id)) ?? 0,
       createdAt: new Date(tenant.createdAt ?? now).toISOString(),

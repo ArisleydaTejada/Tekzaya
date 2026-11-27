@@ -2,6 +2,7 @@ import {
   LIMIT_KEYS,
   LIMIT_LABELS,
   limitFor,
+  supervisorsPerArea,
   type Entitlements,
   type LimitKey,
   type UsageRow,
@@ -91,6 +92,27 @@ export async function usageSummary(ent: Entitlements): Promise<UsageRow[]> {
     used: used[i]!,
     limit: limitFor(key, ent, agents),
   }));
+}
+
+/**
+ * Supervisores de cada área activa frente al tope por área del plan, con la
+ * misma cuenta que `assertSupervisorSlot`: los desactivados no ocupan lugar.
+ */
+export async function supervisorUsage(ent: Entitlements): Promise<{ limit: number | null; areas: { name: string; used: number }[] }> {
+  const [areas, counts] = await Promise.all([
+    Area.find({ isActive: { $ne: false } }).select("name").sort({ name: 1 }).lean(),
+    User.aggregate<{ _id: unknown; n: number }>([
+      { $match: { isAreaSupervisor: true, status: { $ne: "disabled" } } },
+      { $group: { _id: "$areaId", n: { $sum: 1 } } },
+    ]),
+  ]);
+  return {
+    limit: supervisorsPerArea(ent),
+    areas: areas.map((area) => ({
+      name: area.name,
+      used: counts.find((row) => String(row._id) === String(area._id))?.n ?? 0,
+    })),
+  };
 }
 
 /** El tope de un límite para la empresa en curso, con lo que ya usa. */

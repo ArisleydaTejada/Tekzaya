@@ -182,9 +182,17 @@ describe("indicadores del resumen (§8.5)", () => {
     const owner = await platformLogin();
     const rows = (await owner.get("/platform/v1/tenants").expect(200)).body;
     const own = rows.find((row: { id: string }) => row.id === String(fixture.tenantId));
-    expect(own).toMatchObject({ planCode: "pro", status: "active", agents: 7 });
+    // Técnicos con la regla del límite del plan: sin administradores ni supervisores.
+    expect(own).toMatchObject({ planCode: "pro", status: "active", agents: 4 });
     expect(own.mrr).toBeGreaterThan(0);
     expect(["green", "amber", "red"]).toContain(own.health);
+
+    // El detalle coincide con la lista y trae los supervisores de cada área frente al tope del plan.
+    const detail = (await owner.get(`/platform/v1/tenants/${fixture.tenantId}`).expect(200)).body;
+    expect(detail.usage.find((row: { key: string }) => row.key === "agents").used).toBe(own.agents);
+    expect(detail.supervisors.limit).toBe(1);
+    expect(detail.supervisors.areas.length).toBeGreaterThan(0);
+    expect(detail.supervisors.areas.some((area: { used: number }) => area.used >= 1)).toBe(true);
 
     const csv = await owner.get("/platform/v1/tenants.csv").expect(200);
     expect(csv.headers["content-type"]).toContain("text/csv");
