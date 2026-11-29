@@ -60,6 +60,13 @@ function draftOf(asset: AssetDetail | null, defaultAreaId: string): Draft {
   };
 }
 
+/** Hoy en la zona de quien edita, como "YYYY-MM-DD"; el servidor lo vuelve a mirar con la de la empresa. */
+function localToday(): string {
+  const now = new Date();
+
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
 const OPTIONAL_TEXT = ["brand", "model", "serial", "usedByAreaId", "custodianId", "purchaseDate", "warrantyUntil"] as const;
 
 /**
@@ -122,6 +129,12 @@ export function AssetFormModal({
 
   const save = useMutation({
     mutationFn: async () => {
+      if (draft.purchaseDate && draft.purchaseDate > localToday()) throw new Error("La fecha de compra no puede ser futura");
+
+      if (draft.purchaseDate && draft.warrantyUntil && draft.warrantyUntil < draft.purchaseDate) {
+        throw new Error("La garantía no puede vencer antes de la compra");
+      }
+
       let cost: number | null = null;
 
       if (draft.purchaseCost.trim()) {
@@ -294,7 +307,7 @@ export function AssetFormModal({
           )}
         </Labeled>
         <Labeled label="Fecha de compra">
-          {(id) => <input id={id} type="date" value={draft.purchaseDate} onChange={(e) => set("purchaseDate", e.target.value)} className={INPUT} />}
+          {(id) => <input id={id} type="date" max={localToday()} value={draft.purchaseDate} onChange={(e) => set("purchaseDate", e.target.value)} className={INPUT} />}
         </Labeled>
         <Labeled label="Costo de compra" hint="Opcional">
           {(id) => (
@@ -308,7 +321,7 @@ export function AssetFormModal({
           )}
         </Labeled>
         <Labeled label="Garantía hasta">
-          {(id) => <input id={id} type="date" value={draft.warrantyUntil} onChange={(e) => set("warrantyUntil", e.target.value)} className={INPUT} />}
+          {(id) => <input id={id} type="date" min={draft.purchaseDate || undefined} value={draft.warrantyUntil} onChange={(e) => set("warrantyUntil", e.target.value)} className={INPUT} />}
         </Labeled>
         <Labeled label="Fotos" hint="Opcional · la primera es la portada" className="sm:col-span-2">
           {(id) => (

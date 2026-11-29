@@ -86,6 +86,10 @@ export async function updateArea(id: string, input: UpdateAreaInput): Promise<Ad
   ).items;
 }
 
+export async function deleteArea(id: string): Promise<AdminArea[]> {
+  return (await apiFetch(`/admin/areas/${id}`, areasResponse, { method: "DELETE" })).items;
+}
+
 export async function addCategory(areaId: string, input: CategoryInput): Promise<AdminArea[]> {
   return (
     await apiFetch(`/admin/areas/${areaId}/categories`, areasResponse, {

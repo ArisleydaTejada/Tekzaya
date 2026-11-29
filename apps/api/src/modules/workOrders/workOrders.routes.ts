@@ -7,6 +7,7 @@ import {
   canTakeWorkOrder,
   canViewAsset,
   canWorkOnWorkOrder,
+  canCancelWorkOrder,
   completeWorkOrderInput,
   createWorkOrderInput,
   emptyWorkOrderStatusCounts,
@@ -94,10 +95,10 @@ function assertOpen(order: LeanWorkOrder): void {
   }
 }
 
-/** Cargarle repuestos o servicios, y mover su estado: quien la atiende o su supervisor. */
+/** Cargarle repuestos o servicios, marcar la lista y mover su estado: solo quien la tomó. */
 function assertCanWork(order: LeanWorkOrder, actor: Actor): void {
   if (!canWorkOnWorkOrder(actor, workOrderRefOf(order))) {
-    throw new AppError(403, "forbidden", "Solo quien atiende la orden o su supervisor puede trabajar en ella");
+    throw new AppError(403, "not_taken", "Toma la orden antes de trabajar en ella");
   }
 }
 
@@ -243,7 +244,16 @@ router.patch("/work-orders/:id", validateBody(updateWorkOrderInput), async (req,
   const actor = res.locals.actor;
   const input = req.body as UpdateWorkOrderInput;
   const order = await loadVisibleWorkOrder(routeParam(req.params["id"]), actor);
-  assertCanWork(order, actor);
+  // Cancelar sin tocar nada más también lo puede el supervisor, aunque no la haya tomado.
+  const onlyCancels =
+    input.status === "cancelled" && input.title === undefined && input.description === undefined && !input.checklist;
+  if (onlyCancels) {
+    if (!canCancelWorkOrder(actor, workOrderRefOf(order))) {
+      throw new AppError(403, "forbidden", "Solo quien atiende la orden o su supervisor puede cancelarla");
+    }
+  } else {
+    assertCanWork(order, actor);
+  }
   assertOpen(order);
 
   const at = new Date();

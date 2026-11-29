@@ -186,7 +186,7 @@ export default function OrdenDetailPage() {
                         <CheckIcon className="h-3.5 w-3.5" /> Completar
                       </button>
                     )}
-                    {permissions.work && (
+                    {permissions.cancel && (
                       <button
                         disabled={busy}
                         onClick={() => setDialog("cancel")}
@@ -206,9 +206,14 @@ export default function OrdenDetailPage() {
               )}
             </div>
 
-            {open && permissions.work && order.status === "pending" && (
+            {open && permissions.assign && order.status === "pending" && (
               <p className="px-5 py-3 text-sm text-[var(--content-ink-dim)]">
-                La orden está pendiente: asígnala a alguien del área para empezar a trabajar en ella.
+                La orden está pendiente: asígnala a alguien del área o tómala para empezar a trabajar en ella.
+              </p>
+            )}
+            {open && !permissions.work && permissions.take && order.status !== "pending" && (
+              <p className="px-5 py-3 text-sm text-[var(--content-ink-dim)]">
+                Toma la orden para iniciarla, marcar la lista o cargarle repuestos y costos.
               </p>
             )}
 
@@ -1081,8 +1086,12 @@ function CompleteModal({
   const [resolve, setResolve] = useState(false);
   // La nota para el solicitante copia el trabajo realizado hasta que se edita.
   const [ticketNote, setTicketNote] = useState<string | null>(null);
+  // Casillas sin marcar: se puede completar igual, pero diciéndolo a conciencia.
+  const pendingChecks = order.checklist.filter((item) => !item.done);
+  const [skipChecks, setSkipChecks] = useState(false);
   const ticket = order.ticket?.canResolve ? order.ticket : undefined;
   useOnOpen(open, () => {
+    setSkipChecks(false);
     setNotes("");
     setRetire(false);
     setResolve(Boolean(ticket));
@@ -1119,7 +1128,12 @@ function CompleteModal({
           onClose={onClose}
           label={retire ? "Completar y dar de baja" : "Completar"}
           danger={retire}
-          disabled={notes.trim().length < 5 || (resolve && Boolean(ticket) && note.length < 3) || save.isPending}
+          disabled={
+            notes.trim().length < 5 ||
+            (resolve && Boolean(ticket) && note.length < 3) ||
+            (pendingChecks.length > 0 && !skipChecks) ||
+            save.isPending
+          }
           onConfirm={() => save.mutate(complete)}
         />
       }
@@ -1130,6 +1144,29 @@ function CompleteModal({
           : "El equipo siguió funcionando durante la orden."}
         {order.ticket && !ticket && " El ticket de origen recibe el aviso; resolverlo sigue siendo cosa del ticket."}
       </p>
+      {pendingChecks.length > 0 && (
+        <div role="alert" className="mb-3 rounded-lg border border-amber/50 bg-amber/10 px-3 py-2.5 text-sm text-[var(--content-ink)]">
+          <p className="font-semibold">
+            {pendingChecks.length === 1
+              ? "Falta 1 paso de la lista de verificación"
+              : `Faltan ${pendingChecks.length} pasos de la lista de verificación`}
+          </p>
+          <ul className="mt-1 list-disc pl-5 text-[var(--content-ink-dim)]">
+            {pendingChecks.map((item, index) => (
+              <li key={index}>{item.label}</li>
+            ))}
+          </ul>
+          <label className="mt-2 flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={skipChecks}
+              onChange={(event) => setSkipChecks(event.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Sí, completarla sin esos pasos (explícalo en el trabajo realizado)</span>
+          </label>
+        </div>
+      )}
       {save.error && (
         <p role="alert" className="mb-3 rounded-lg border border-red/40 bg-red/10 px-3 py-2 text-sm text-red">
           {save.error.message}

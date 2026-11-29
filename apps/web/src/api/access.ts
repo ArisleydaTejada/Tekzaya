@@ -82,8 +82,11 @@ export function getOnboarding(): Promise<OnboardingState> {
   return apiFetch("/onboarding", onboardingState);
 }
 
-export function loadSampleData(): Promise<OnboardingState> {
-  return apiFetch("/onboarding/sample", onboardingState, { method: "POST" });
+export function loadSampleData(areaId?: string): Promise<OnboardingState> {
+  return apiFetch("/onboarding/sample", onboardingState, {
+    method: "POST",
+    body: JSON.stringify(areaId ? { areaId } : {}),
+  });
 }
 
 export function clearSampleData(): Promise<OnboardingState> {

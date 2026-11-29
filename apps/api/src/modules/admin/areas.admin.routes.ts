@@ -16,6 +16,7 @@ import { requireAdmin } from "../../middleware/auth";
 import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
 import { Area } from "../../models/area.model";
+import { Asset, MaintenancePlan, SparePart, WorkOrder } from "../../models/maintenance.models";
 import { Ticket } from "../../models/ticket.model";
 import { User } from "../../models/user.model";
 import { routeParam } from "../tickets/ticket.access";
@@ -169,6 +170,42 @@ router.patch("/admin/areas/:id", validateBody(updateAreaInput), async (req, res)
   }
   await area.save();
 
+  res.json({ items: await listAdminAreas() });
+});
+
+/**
+ * Borrar un área solo cabe mientras nada cuelga de ella (recién creada o creada
+ * por error, como en la bienvenida). Con historia se desactiva: los tickets y
+ * los reportes antiguos la siguen necesitando. Los administradores no cuentan:
+ * no atienden el área, así que pasan a otra (así se puede borrar "General").
+ */
+router.delete("/admin/areas/:id", async (req, res) => {
+  const area = await loadArea(routeParam(req.params["id"]));
+  const filter = { areaId: area._id };
+  const used = await Promise.all([
+    Ticket.exists(filter),
+    User.exists({ ...filter, role: { $ne: "admin" } }),
+    Asset.exists(filter),
+    WorkOrder.exists(filter),
+    MaintenancePlan.exists(filter),
+    SparePart.exists(filter),
+  ]);
+  if (used.some(Boolean)) {
+    throw new AppError(
+      409,
+      "area_in_use",
+      "El área ya tiene personas, tickets o equipos: desactívala en lugar de borrarla",
+    );
+  }
+  if (await User.exists(filter)) {
+    const other = await Area.findOne({ _id: { $ne: area._id }, isActive: { $ne: false } })
+      .sort({ createdAt: 1 })
+      .select("_id")
+      .lean();
+    if (!other) throw new AppError(409, "area_in_use", "Crea otra área antes de borrar esta: tu cuenta necesita una");
+    await User.updateMany({ ...filter, role: "admin" }, { $set: { areaId: other._id, isAreaSupervisor: false } });
+  }
+  await area.deleteOne();
   res.json({ items: await listAdminAreas() });
 });
 

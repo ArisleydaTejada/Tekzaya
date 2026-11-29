@@ -190,8 +190,9 @@ describe("transiciones", () => {
 
     // Pendiente no salta a En progreso: primero alguien la toma.
     expect((await agent.patch(`/api/v1/work-orders/${order.id}`).send({ status: "in_progress" })).status).toBe(403);
+    // Tampoco el supervisor: sin tomarla, nadie la trabaja.
     const supervisor = await loginAs(fixture.users.supIt.email);
-    expect((await supervisor.patch(`/api/v1/work-orders/${order.id}`).send({ status: "in_progress" })).status).toBe(409);
+    expect((await supervisor.patch(`/api/v1/work-orders/${order.id}`).send({ status: "in_progress" })).status).toBe(403);
 
     await agent.post(`/api/v1/work-orders/${order.id}/take`);
     // Asignada no se completa sin haber empezado.
@@ -250,9 +251,21 @@ describe("permisos", () => {
     const rrhh = await loginAs(fixture.users.supRrhh.email);
     const read = await rrhh.get(`/api/v1/work-orders/OT-${String(order.number).padStart(4, "0")}`);
     expect(read.status).toBe(200);
-    expect(read.body.permissions).toEqual({ take: false, work: false, assign: false, retireAsset: false });
+    expect(read.body.permissions).toEqual({ take: false, work: false, assign: false, cancel: false, retireAsset: false });
     expect((await rrhh.post(`/api/v1/work-orders/${order.id}/take`)).status).toBe(403);
     expect((await rrhh.patch(`/api/v1/work-orders/${order.id}`).send({ status: "cancelled" })).status).toBe(403);
+  });
+
+  it("el supervisor cancela sin tomarla, pero para trabajarla primero la toma", async () => {
+    const agent = await loginAs(fixture.users.agentIt.email);
+    const order = await openOrder(agent, (await seedAsset())._id);
+    await agent.post(`/api/v1/work-orders/${order.id}/take`);
+
+    const supervisor = await loginAs(fixture.users.supIt.email);
+    expect((await supervisor.get(`/api/v1/work-orders/${order.id}`)).body.permissions).toMatchObject({ work: false, cancel: true, take: true });
+    expect((await supervisor.patch(`/api/v1/work-orders/${order.id}`).send({ checklist: [] })).status).toBe(403);
+    const cancelled = await supervisor.patch(`/api/v1/work-orders/${order.id}`).send({ status: "cancelled", reason: "Duplicada" });
+    expect(cancelled.body.status).toBe("cancelled");
   });
 
   it("cualquier técnico la toma, pero solo quien la atiende le carga costos; asignar es del supervisor", async () => {
@@ -310,8 +323,10 @@ describe("repuestos", () => {
     const order = await openOrder(agent, (await seedAsset())._id);
     const url = `/api/v1/work-orders/${order.id}/required-parts`;
 
-    // El supervisor la prevé antes de asignarla; el técnico aún no puede tocarla.
+    // Sin tomarla nadie la toca, ni el supervisor; tomada, él prevé lo que hará falta.
     expect((await agent.put(url).send({ partId: String(fuser._id), qty: 3 })).status).toBe(403);
+    expect((await supervisor.put(url).send({ partId: String(fuser._id), qty: 3 })).status).toBe(403);
+    await supervisor.post(`/api/v1/work-orders/${order.id}/take`);
     const planned = await supervisor.put(url).send({ partId: String(fuser._id), qty: 3 });
     expect(planned.status).toBe(200);
     expect(planned.body.requiredParts).toEqual([
@@ -371,6 +386,7 @@ describe("repuestos", () => {
       .send({ assigneeIds: [String(fixture.users.agentIt.id)] });
     const agent = await loginAs(fixture.users.agentIt.email);
     await agent.patch(`/api/v1/work-orders/${order.id}`).send({ status: "in_progress" });
+    await supervisor.post(`/api/v1/work-orders/${order.id}/take`);
 
     const statuses = (
       await Promise.all([
@@ -429,6 +445,7 @@ describe("el equipo y el ticket", () => {
     expect(denied.status).toBe(403);
 
     const supervisor = await loginAs(fixture.users.supIt.email);
+    await supervisor.post(`/api/v1/work-orders/${order.id}/take`);
     const done = await supervisor
       .post(`/api/v1/work-orders/${order.id}/complete`)
       .send({ completionNotes: "La placa está quemada; no compensa repararla.", retireAsset: true });

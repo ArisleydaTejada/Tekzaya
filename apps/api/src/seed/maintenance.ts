@@ -1,4 +1,6 @@
 import {
+  holidayEntry,
+  holidayKeys,
   addBusinessMinutes,
   addPeriod,
   DEFAULT_MAINTENANCE_SETTINGS,
@@ -237,7 +239,10 @@ export async function seedMaintenance(
   const settingsDoc = await Settings.findById(settingsId()).lean();
   if (!settingsDoc) throw new Error("No hay ajustes: ejecuta primero npm run seed.");
   const hours = settingsDoc.businessHours as BusinessHours;
-  const calendar: BusinessCalendar = { hours, holidays: settingsDoc.holidays ?? [] };
+  const calendar: BusinessCalendar = {
+    hours,
+    holidays: holidayKeys((settingsDoc.holidays ?? []).map((item: unknown) => holidayEntry.parse(item))),
+  };
   const zone = hours.timezone;
 
   const areas = await Area.find().select("name").lean();

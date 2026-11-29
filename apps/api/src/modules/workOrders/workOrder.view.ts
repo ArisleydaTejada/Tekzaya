@@ -5,6 +5,7 @@ import {
   canManageAsset,
   canTakeWorkOrder,
   canWorkOnWorkOrder,
+  canCancelWorkOrder,
   isFinalWorkOrderStatus,
   isWorkOrderOverdue,
   workOrderCost,
@@ -307,6 +308,7 @@ export function toWorkOrderDetail(order: LeanWorkOrder, h: WorkOrderHydration, a
       take: open && !ref.assigneeIds.includes(actor.id) && canTakeWorkOrder(actor, ref),
       work: open && canWorkOnWorkOrder(actor, ref),
       assign: open && canAssignWorkOrder(actor, ref),
+      cancel: open && canCancelWorkOrder(actor, ref),
       retireAsset: open && Boolean(asset) && canManageAsset(actor, { areaId: asset!.areaId }),
     },
   };

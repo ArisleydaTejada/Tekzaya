@@ -1,7 +1,6 @@
 import {
   PRIORITIES,
   PRIORITY_LABEL,
-  canGrantPrivileges,
   canManageSettings,
   inviteUserInput,
   ROLE_OUTSIDE_SERVICE_AREA,
@@ -13,6 +12,7 @@ import {
   type AiStatus,
   type AdminUser,
   type Area,
+  type Holiday,
   type Role,
   type Settings,
   type UserStatus,
@@ -54,7 +54,7 @@ import {
 } from "../api/tickets";
 import { ApiRequestError } from "../api/client";
 import { formatDateTime, formatWhen } from "../lib/format";
-import { oneOf } from "../lib/oneOf";
+import { RolePicker, roleForArea, type RoleChoice } from "../components/RolePicker";
 import { AccesoTab } from "./admin/AccesoTab";
 import { PlanFacturacionTab } from "./admin/PlanFacturacionTab";
 import { PLAN_PATH, useHasFeature } from "../auth/plan";
@@ -541,7 +541,6 @@ function UsuariosTab() {
 
 type FieldErrors = Partial<Record<"name" | "email" | "areaId" | "role", string>>;
 
-type RoleChoice = { role: Role; isAreaSupervisor: boolean; hasGlobalReadAccess: boolean };
 
 /**
  * Del rechazo del servidor a errores por campo: un 422 trae `fields`, y el de
@@ -569,13 +568,6 @@ function fieldErrorsOf(cause: Error): FormRejection {
   }
 
   return { fields, general: Object.keys(fields).length ? null : cause.message };
-}
-
-/** Al elegir un área que no atiende tickets, el rol de empleado no cabe: pasa a solicitante. */
-function roleForArea(current: RoleChoice, area: Area | undefined): RoleChoice {
-  if (!area || roleFitsArea(current, area.receivesTickets)) return current;
-
-  return { role: "requester", isAreaSupervisor: false, hasGlobalReadAccess: false };
 }
 
 function InviteModal({
@@ -826,108 +818,6 @@ function EditUserModal({
         </p>
       </div>
     </Modal>
-  );
-}
-
-/**
- * Rol efectivo = rol base + banderas (spec §4.2), en una sola lista:
- * componer a mano "supervisor de RRHH" invita al error.
- */
-function RolePicker({
-  role,
-  isAreaSupervisor,
-  hasGlobalReadAccess,
-  areaReceivesTickets,
-  error,
-  onChange,
-}: {
-  role: Role;
-  isAreaSupervisor: boolean;
-  hasGlobalReadAccess: boolean;
-  /** En un área que no atiende tickets, empleado y supervisor no tienen nada que atender. */
-  areaReceivesTickets: boolean;
-  error?: string | undefined;
-  onChange: (next: RoleChoice) => void;
-}) {
-  const { me } = useAuth();
-  const id = useId();
-  // RRHH no reparte privilegios: con el rol de administrador o la lectura global podría
-  // nombrarse a sí misma. El servidor lo rechaza igualmente.
-  const mayGrant = Boolean(me && canGrantPrivileges(me));
-
-  const current =
-    role === "admin"
-      ? "admin"
-      : role === "requester"
-        ? "requester"
-        : hasGlobalReadAccess
-        ? "hr"
-        : isAreaSupervisor
-          ? "supervisor"
-          : "employee";
-
-  const options = {
-    employee: { role: "employee" as const, isAreaSupervisor: false, hasGlobalReadAccess: false },
-    requester: { role: "requester" as const, isAreaSupervisor: false, hasGlobalReadAccess: false },
-    supervisor: { role: "employee" as const, isAreaSupervisor: true, hasGlobalReadAccess: false },
-    hr: { role: "employee" as const, isAreaSupervisor: true, hasGlobalReadAccess: true },
-    admin: { role: "admin" as const, isAreaSupervisor: false, hasGlobalReadAccess: false },
-  };
-
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
-        Rol
-      </label>
-      <select
-        id={id}
-        value={current}
-        aria-invalid={Boolean(error)}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => {
-          const choice = oneOf(ROLE_CHOICES, event.target.value);
-
-          if (choice) onChange(options[choice]);
-        }}
-        className={`w-full rounded-lg border bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] ${
-          error ? "border-red" : "border-[var(--field-border)]"
-        }`}
-      >
-        <option value="requester">Solicitante</option>
-        <option value="employee" disabled={!areaReceivesTickets}>
-          Empleado
-        </option>
-        <option value="supervisor" disabled={!areaReceivesTickets}>
-          Supervisor de área
-        </option>
-        <option value="hr" disabled={!areaReceivesTickets || (!mayGrant && current !== "hr")}>
-          Supervisor de RRHH (lectura global)
-        </option>
-        <option value="admin" disabled={!mayGrant && current !== "admin"}>
-          Administrador
-        </option>
-      </select>
-      {error && (
-        <p id={`${id}-error`} className="mt-1.5 text-xs text-red">
-          {error}
-        </p>
-      )}
-      {!error && !areaReceivesTickets && (
-        <p className="mt-1.5 text-xs text-[var(--content-ink-dim)]">
-          Esta área no atiende tickets: quien está en ella solo pide ayuda.
-        </p>
-      )}
-      {!error && areaReceivesTickets && current === "requester" && (
-        <p className="mt-1.5 text-xs text-[var(--content-ink-dim)]">
-          Solo crea tickets y sigue los suyos. No atiende los tickets de su área.
-        </p>
-      )}
-      {!mayGrant && (
-        <p className="mt-1.5 text-xs text-[var(--content-ink-dim)]">
-          Nombrar administradores o conceder la lectura global es cosa del administrador.
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -1402,7 +1292,7 @@ function ConfiguracionTab() {
 
   const [draft, setDraft] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [newHoliday, setNewHoliday] = useState("");
+  const [addingHoliday, setAddingHoliday] = useState(false);
 
   // El borrador arranca del servidor y solo se reemplaza cuando llega otro
   // distinto, para no pisar lo que el administrador está escribiendo.
@@ -1590,26 +1480,13 @@ function ConfiguracionTab() {
           Días festivos
         </h3>
         <fieldset disabled={slaLocked} className="space-y-3 disabled:opacity-60">
-        <div className="flex gap-2">
-          <input
-            type="date"
-            value={newHoliday}
-            onChange={(event) => setNewHoliday(event.target.value)}
-            aria-label="Nuevo día festivo"
-            className="flex-1 rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
-          />
-          <button
-            type="button"
-            disabled={!newHoliday || draft.holidays.includes(newHoliday)}
-            onClick={() => {
-              patch({ holidays: [...draft.holidays, newHoliday].sort() });
-              setNewHoliday("");
-            }}
-            className="flex items-center gap-1 rounded-lg border border-[var(--content-border)] px-3 py-2 text-xs font-medium text-[var(--content-ink)] disabled:opacity-40"
-          >
-            <PlusIcon className="h-3.5 w-3.5" /> Añadir
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setAddingHoliday(true)}
+          className="flex items-center gap-1 rounded-lg border border-[var(--content-border)] px-3 py-2 text-xs font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
+        >
+          <PlusIcon className="h-3.5 w-3.5" /> Añadir festivo
+        </button>
         {draft.holidays.length === 0 ? (
           <p className="text-xs text-[var(--content-ink-dim)]">
             Sin festivos: el SLA solo salta los fines de semana.
@@ -1618,16 +1495,19 @@ function ConfiguracionTab() {
           <ul className="flex flex-wrap gap-1.5">
             {draft.holidays.map((holiday) => (
               <li
-                key={holiday}
+                key={`${holiday.date}-${holiday.annual}`}
                 className="flex items-center gap-1.5 rounded-full border border-[var(--content-border)] px-2.5 py-1 text-xs text-[var(--content-ink)]"
+                title={holiday.annual ? "Se repite cada año" : "Solo esta fecha"}
               >
-                {holiday}
+                {holiday.name && <span className="font-medium">{holiday.name}</span>}
+                <span className="text-[var(--content-ink-dim)]">{holidayLabel(holiday)}</span>
+                {holiday.annual && (
+                  <span className="rounded-full bg-accent/15 px-1.5 text-[10px] font-semibold text-accent-ink">Cada año</span>
+                )}
                 <button
                   type="button"
-                  onClick={() =>
-                    patch({ holidays: draft.holidays.filter((value) => value !== holiday) })
-                  }
-                  aria-label={`Quitar ${holiday}`}
+                  onClick={() => patch({ holidays: draft.holidays.filter((value) => value !== holiday) })}
+                  aria-label={`Quitar ${holiday.name || holiday.date}`}
                   className="text-[var(--content-ink-dim)] hover:text-red"
                 >
                   ×
@@ -1638,6 +1518,15 @@ function ConfiguracionTab() {
         )}
         </fieldset>
         {slaLocked && <SlaLockedNote />}
+        <HolidayModal
+          open={addingHoliday}
+          existing={draft.holidays}
+          onClose={() => setAddingHoliday(false)}
+          onAdd={(holiday) => {
+            patch({ holidays: [...draft.holidays, holiday].sort((a, b) => a.date.slice(5).localeCompare(b.date.slice(5))) });
+            setAddingHoliday(false);
+          }}
+        />
       </Plate>
 
       {/* Sin la tarjeta de límites (RRHH), los cierres ocupan la fila entera. */}
@@ -1830,7 +1719,6 @@ function offsetOf(timeZone: string): string {
  * desfase, para elegir sin tener que escribir `America/La_Paz` de memoria.
  */
 /** Las cuatro opciones del selector de rol, que combinan rol y privilegios. */
-const ROLE_CHOICES = ["requester", "employee", "supervisor", "hr", "admin"] as const;
 
 function TimezoneSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const groups = useMemo(() => {
@@ -2018,5 +1906,113 @@ function SlaLockedNote() {
         para configurarlos.
       </span>
     </p>
+  );
+}
+
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** "25 de diciembre" si es anual; "25 de diciembre de 2026" si es de una sola vez. */
+function holidayLabel(holiday: Holiday): string {
+  const [year, month, day] = holiday.date.split("-").map(Number) as [number, number, number];
+  const base = `${day} de ${MONTHS[month - 1]}`;
+
+  return holiday.annual ? base : `${base} de ${year}`;
+}
+
+/** Al añadir un festivo se pregunta qué se celebra y si vuelve cada año: uno anual no se configura de nuevo. */
+function HolidayModal({
+  open,
+  existing,
+  onClose,
+  onAdd,
+}: {
+  open: boolean;
+  existing: readonly Holiday[];
+  onClose: () => void;
+  onAdd: (holiday: Holiday) => void;
+}) {
+  const [date, setDate] = useState("");
+  const [name, setName] = useState("");
+  const [annual, setAnnual] = useState(true);
+  const [wasOpen, setWasOpen] = useState(open);
+
+  if (open !== wasOpen) {
+    setWasOpen(open);
+
+    if (open) {
+      setDate("");
+      setName("");
+      setAnnual(true);
+    }
+  }
+
+  // Un anual choca con cualquier festivo del mismo día y mes; uno suelto, con la misma fecha o con un anual.
+  const duplicate =
+    Boolean(date) &&
+    existing.some((item) =>
+      annual || item.annual ? item.date.slice(5) === date.slice(5) : item.date === date,
+    );
+  const valid = Boolean(date) && name.trim().length >= 2 && !duplicate;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Añadir día festivo"
+      footer={
+        <>
+          <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-[var(--content-ink-dim)] hover:bg-[var(--content-bg)]">
+            Cancelar
+          </button>
+          <button
+            onClick={() => onAdd({ date, name: name.trim(), annual })}
+            disabled={!valid}
+            className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            Añadir
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field
+          label="¿Qué se celebra?"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Ej. Navidad"
+          maxLength={80}
+        />
+        <Field
+          label="Fecha"
+          type="date"
+          value={date}
+          onChange={(event) => setDate(event.target.value)}
+          error={duplicate ? "Ya hay un festivo ese día" : undefined}
+        />
+        <fieldset>
+          <legend className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">¿Se repite?</legend>
+          <div className="space-y-1.5">
+            {[
+              { value: true, label: "Cada año", hint: "Cuenta ese día y mes todos los años; no hay que volver a configurarlo." },
+              { value: false, label: "Solo esta fecha", hint: "Un feriado puntual, como un día declarado por única vez." },
+            ].map((option) => (
+              <label key={String(option.value)} className="flex items-start gap-2 text-sm text-[var(--content-ink)]">
+                <input
+                  type="radio"
+                  name="holiday-annual"
+                  checked={annual === option.value}
+                  onChange={() => setAnnual(option.value)}
+                  className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+                />
+                <span>
+                  {option.label}
+                  <span className="block text-xs text-[var(--content-ink-dim)]">{option.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </div>
+    </Modal>
   );
 }

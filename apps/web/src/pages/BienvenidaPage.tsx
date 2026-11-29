@@ -3,10 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { accessKeys, clearSampleData, completeOnboarding, getOnboarding, loadSampleData } from "../api/access";
-import { adminKeys, createArea, inviteUser, listAdminAreas } from "../api/admin";
+import { adminKeys, createArea, deleteArea, inviteUser, listAdminAreas } from "../api/admin";
 import { ME_QUERY_KEY, useAuth } from "../auth/AuthContext";
 import { INPUT_CLASS, LABEL_CLASS } from "../components/AuthCard";
-import { CheckIcon, PlusIcon } from "../components/icons";
+import { CheckIcon, PlusIcon, XIcon } from "../components/icons";
+import { RolePicker, roleForArea, type RoleChoice } from "../components/RolePicker";
 import { PageHeader } from "../components/PageHeader";
 
 /**
@@ -102,7 +103,13 @@ function AreasStep() {
     },
   });
 
+  const remove = useMutation({
+    mutationFn: deleteArea,
+    onSuccess: (items) => queryClient.setQueryData(adminKeys.areas, items),
+  });
+
   const existing = new Set(areas.map((area) => area.name.toLowerCase()));
+  const failure = add.error ?? remove.error;
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -117,9 +124,19 @@ function AreasStep() {
 
       <ul className="mt-4 flex flex-wrap gap-2" aria-label="Áreas creadas">
         {areas.map((area) => (
-          <li key={area.id} className="flex items-center gap-1.5 rounded-full border border-[var(--content-border)] px-3 py-1 text-sm text-[var(--content-ink)]">
+          <li key={area.id} className="flex items-center gap-1.5 rounded-full border border-[var(--content-border)] py-1 pl-3 pr-1.5 text-sm text-[var(--content-ink)]">
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: area.color }} aria-hidden="true" />
             {area.name}
+            <button
+              type="button"
+              onClick={() => remove.mutate(area.id)}
+              disabled={remove.isPending}
+              aria-label={`Quitar ${area.name}`}
+              title="Quitar"
+              className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--content-ink-dim)] hover:bg-red/15 hover:text-red"
+            >
+              <XIcon className="h-3 w-3" aria-hidden="true" />
+            </button>
           </li>
         ))}
       </ul>
@@ -148,18 +165,20 @@ function AreasStep() {
           Añadir
         </button>
       </form>
-      {add.isError && <p className="mt-2 text-xs text-red">{add.error.message}</p>}
+      {failure && <p className="mt-2 text-xs text-red">{failure.message}</p>}
     </div>
   );
 }
 
 function InviteStep() {
   const { data: areas = [] } = useQuery({ queryKey: adminKeys.areas, queryFn: listAdminAreas });
-  const serving = areas.filter((area) => area.receivesTickets !== false && area.isActive !== false);
+  const serving = areas.filter((area) => area.isActive !== false);
   const [form, setForm] = useState({ name: "", email: "", areaId: "" });
+  const [roleChoice, setRoleChoice] = useState<RoleChoice>({ role: "employee", isAreaSupervisor: false, hasGlobalReadAccess: false });
   const [invited, setInvited] = useState<string[]>([]);
   const [error, setError] = useState("");
   const areaId = form.areaId || serving[0]?.id || "";
+  const area = areas.find((item) => item.id === areaId);
 
   const invite = useMutation({
     mutationFn: inviteUser,
@@ -172,7 +191,7 @@ function InviteStep() {
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    const parsed = inviteUserInput.safeParse({ ...form, areaId, role: "employee" });
+    const parsed = inviteUserInput.safeParse({ ...form, areaId, ...roleChoice });
 
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Revisa los datos");
@@ -186,9 +205,9 @@ function InviteStep() {
 
   return (
     <div>
-      <h2 className="font-display text-lg font-semibold text-[var(--content-ink)]">Invita a tus técnicos</h2>
+      <h2 className="font-display text-lg font-semibold text-[var(--content-ink)]">Invita a tu equipo</h2>
       <p className="mt-1 text-sm text-[var(--content-ink-dim)]">
-        Les llega un correo para elegir su contraseña. Quienes solo piden ayuda son solicitantes: no tienen costo y puedes invitarlos después.
+        Les llega un correo para elegir su contraseña. Los técnicos y supervisores cuentan para el plan; los solicitantes solo piden ayuda y no tienen costo.
       </p>
       <form onSubmit={handleSubmit} noValidate className="grid gap-x-3 sm:grid-cols-2">
         <div>
@@ -207,7 +226,15 @@ function InviteStep() {
           <label htmlFor="invite-area" className={LABEL_CLASS}>
             Área
           </label>
-          <select id="invite-area" className={INPUT_CLASS} value={areaId} onChange={(e) => setForm({ ...form, areaId: e.target.value })}>
+          <select
+            id="invite-area"
+            className={INPUT_CLASS}
+            value={areaId}
+            onChange={(e) => {
+              setForm({ ...form, areaId: e.target.value });
+              setRoleChoice((current) => roleForArea(current, areas.find((item) => item.id === e.target.value)));
+            }}
+          >
             {serving.map((area) => (
               <option key={area.id} value={area.id}>
                 {area.name}
@@ -215,7 +242,10 @@ function InviteStep() {
             ))}
           </select>
         </div>
-        <div className="flex items-end">
+        <div className="mt-4">
+          <RolePicker {...roleChoice} areaReceivesTickets={area?.receivesTickets ?? true} onChange={setRoleChoice} />
+        </div>
+        <div className="flex items-end sm:col-span-2">
           <button
             type="submit"
             disabled={invite.isPending}
@@ -242,13 +272,17 @@ function InviteStep() {
 function SampleStep() {
   const queryClient = useQueryClient();
   const { data: state } = useQuery({ queryKey: accessKeys.onboarding, queryFn: getOnboarding });
+  const { data: areas = [] } = useQuery({ queryKey: adminKeys.areas, queryFn: listAdminAreas });
+  const serving = areas.filter((area) => area.receivesTickets !== false && area.isActive !== false);
+  const [chosen, setChosen] = useState("");
+  const sampleAreaId = chosen || serving[0]?.id || "";
 
   const onDone = (next: Awaited<ReturnType<typeof getOnboarding>>) => {
     queryClient.setQueryData(accessKeys.onboarding, next);
     void queryClient.invalidateQueries({ queryKey: ["tickets"] });
   };
 
-  const load = useMutation({ mutationFn: loadSampleData, onSuccess: onDone });
+  const load = useMutation({ mutationFn: () => loadSampleData(sampleAreaId), onSuccess: onDone });
   const clear = useMutation({ mutationFn: clearSampleData, onSuccess: onDone });
   const failure = load.error ?? clear.error;
 
@@ -273,7 +307,25 @@ function SampleStep() {
               Borrar los datos de ejemplo
             </button>
           </>
+        ) : serving.length === 0 ? (
+          <p className="text-sm text-[var(--content-ink-dim)]">Crea primero un área que atienda tickets en el paso 1.</p>
         ) : (
+          <>
+          <label htmlFor="sample-area" className="text-sm text-[var(--content-ink)]">
+            En el área
+          </label>
+          <select
+            id="sample-area"
+            value={sampleAreaId}
+            onChange={(event) => setChosen(event.target.value)}
+            className={INPUT_CLASS.replace("w-full", "w-auto min-w-40")}
+          >
+            {serving.map((area) => (
+              <option key={area.id} value={area.id}>
+                {area.name}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             onClick={() => load.mutate()}
@@ -282,6 +334,7 @@ function SampleStep() {
           >
             {load.isPending ? "Cargando…" : "Cargar datos de ejemplo"}
           </button>
+          </>
         )}
       </div>
       {failure && <p className="mt-2 text-xs text-red">{failure.message}</p>}

@@ -19,10 +19,12 @@ import {
 } from "@tekzaya/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useAuth } from "../auth/AuthContext";
+import { NewWorkOrderModal } from "../components/NewWorkOrderModal";
 import { listWorkOrders, workOrderKeys } from "../api/workOrders";
 import { AvatarStack } from "../components/Avatar";
-import { GroupIcon, KanbanIcon, ListIcon, SearchIcon } from "../components/icons";
+import { GroupIcon, KanbanIcon, ListIcon, PlusIcon, SearchIcon } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { Plate } from "../components/Plate";
 import { OverdueTag, WorkOrderStatusBadge, WorkOrderTypeTag } from "../components/workOrders";
@@ -54,6 +56,11 @@ export default function OrdenesPage() {
   const [sort, setSort] = useState<WorkOrderSort>("number");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
+  const [creating, setCreating] = useState(false);
+  const { me } = useAuth();
+  const navigate = useNavigate();
+  // Abre órdenes quien atiende un área (o el admin); el servidor comprueba el equipo.
+  const mayCreate = me?.role === "admin" || me?.role === "employee";
 
   const query: Partial<WorkOrderListQuery> = {
     scope,
@@ -89,7 +96,29 @@ export default function OrdenesPage() {
 
   return (
     <div>
-      <PageHeader title="Órdenes de trabajo" subtitle="Reparaciones y mantenimientos del área, con su costo real." />
+      <PageHeader
+        title="Órdenes de trabajo"
+        subtitle="Reparaciones y mantenimientos del área, con su costo real."
+        actions={
+          mayCreate && (
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-dim"
+            >
+              <PlusIcon className="h-4 w-4" aria-hidden="true" /> Nueva orden
+            </button>
+          )
+        }
+      />
+      <NewWorkOrderModal
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(order) => {
+          setCreating(false);
+          navigate(orderPath(order));
+        }}
+      />
 
       {/* Mismo estilo que las pestañas de Tickets: la activa es una pestaña de carpeta. */}
       <div

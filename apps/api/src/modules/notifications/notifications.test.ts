@@ -1,5 +1,6 @@
 import type { Types } from "mongoose";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { clearSentMail, sentMail } from "../../mail/mailer";
 import { Notification } from "../../models/support.models";
 import { Ticket } from "../../models/ticket.model";
 import {
@@ -107,6 +108,38 @@ describe("notificaciones", () => {
       const supervisor = await inboxOf(fx.users.supIt.id);
       expect(supervisor.map((item) => item.type)).toContain("ticket_created_in_area");
       expect(await inboxOf(fx.users.employeeIt.id)).toHaveLength(0);
+    });
+
+    it("el ticket nuevo y las respuestas entre solicitante y responsable llegan también por correo", async () => {
+      clearSentMail();
+      const requester = await loginAs(fx.users.employeeVentas.email);
+      const created = await requester
+        .post("/api/v1/tickets")
+        .send({
+          title: "No tengo acceso al CRM",
+          description: "Desde esta mañana el CRM me rechaza la contraseña.",
+          areaId: String(fx.areas.it),
+        })
+        .expect(201);
+      const to = () => sentMail().map((mail) => mail.to);
+      expect(to()).toEqual(expect.arrayContaining([fx.users.supIt.email, fx.users.agentIt.email]));
+      expect(to()).not.toContain(fx.users.employeeVentas.email);
+
+      const agent = await loginAs(fx.users.agentIt.email);
+      await agent.post(`/api/v1/tickets/${created.body.id}/take`).expect(200);
+      clearSentMail();
+      await agent.post(`/api/v1/tickets/${created.body.id}/messages`).send({ type: "public", body: "¿Probaste cerrar sesión?" });
+      expect(to()).toEqual([fx.users.employeeVentas.email]);
+      expect(sentMail()[0]!.text).toContain("¿Probaste cerrar sesión?");
+
+      clearSentMail();
+      await requester.post(`/api/v1/tickets/${created.body.id}/messages`).send({ type: "public", body: "Sí, sigue igual." });
+      expect(to()).toEqual([fx.users.agentIt.email]);
+
+      // Las notas internas no salen por correo.
+      clearSentMail();
+      await agent.post(`/api/v1/tickets/${created.body.id}/messages`).send({ type: "internal", body: "Revisar el LDAP" });
+      expect(sentMail()).toHaveLength(0);
     });
 
     it("crear en nombre de un compañero le avisa a él", async () => {

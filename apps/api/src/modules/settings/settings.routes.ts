@@ -33,7 +33,8 @@ function changesSlaPolicy(input: UpdateSettingsInput, current: Awaited<ReturnTyp
   const shape = updateSettingsInput.shape;
   const differs = (next: unknown, saved: unknown) => canonical(next) !== canonical(saved);
   if (input.slaPolicies && differs(input.slaPolicies, shape.slaPolicies.parse(current.slaPolicies))) return true;
-  if (input.holidays && differs([...input.holidays].sort(), [...current.holidays].sort())) return true;
+  const byDate = (list: readonly { date: string }[]) => [...list].sort((a, b) => a.date.localeCompare(b.date));
+  if (input.holidays && differs(byDate(input.holidays), byDate(current.holidays))) return true;
   if (input.businessHours) {
     const { timezone: _a, ...next } = input.businessHours;
     const { timezone: _b, ...saved } = shape.businessHours.unwrap().parse(current.businessHours);

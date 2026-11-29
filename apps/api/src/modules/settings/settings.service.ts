@@ -1,5 +1,7 @@
 import {
   DEFAULT_SETTINGS,
+  holidayEntry,
+  holidayKeys,
   type BusinessCalendar,
   type BusinessHours,
   type Priority,
@@ -31,7 +33,10 @@ export async function getSettings(): Promise<SettingsShape> {
     ? {
         slaPolicies: (doc.slaPolicies as SettingsShape["slaPolicies"]) ?? DEFAULT_SETTINGS.slaPolicies,
         businessHours: (doc.businessHours as BusinessHours) ?? DEFAULT_SETTINGS.businessHours,
-        holidays: doc.holidays ?? [],
+        holidays: (doc.holidays ?? []).flatMap((item: unknown) => {
+          const parsed = holidayEntry.safeParse(item);
+          return parsed.success ? [parsed.data] : [];
+        }),
         autoCloseResolvedDays: doc.autoCloseResolvedDays ?? DEFAULT_SETTINGS.autoCloseResolvedDays,
         onHoldReminderDays: doc.onHoldReminderDays ?? DEFAULT_SETTINGS.onHoldReminderDays,
         onHoldAutoCloseDays: doc.onHoldAutoCloseDays ?? DEFAULT_SETTINGS.onHoldAutoCloseDays,
@@ -82,7 +87,7 @@ export function invalidateSettingsCache(): void {
 
 export async function getCalendar(): Promise<BusinessCalendar> {
   const settings = await getSettings();
-  return { hours: settings.businessHours, holidays: settings.holidays };
+  return { hours: settings.businessHours, holidays: holidayKeys(settings.holidays) };
 }
 
 export async function slaPolicyFor(priority: Priority): Promise<SlaPolicy> {

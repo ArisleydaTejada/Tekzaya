@@ -111,6 +111,8 @@ export const workOrderPermissions = z.object({
   work: z.boolean(),
   /** Elegir responsables: el supervisor. */
   assign: z.boolean(),
+  /** Cancelarla: quien la atiende o el supervisor. */
+  cancel: z.boolean().default(false),
   /** Al completar, dar de baja un equipo sin arreglo: quien gestiona el activo. */
   retireAsset: z.boolean(),
 });

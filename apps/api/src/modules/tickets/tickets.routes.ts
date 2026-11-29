@@ -512,6 +512,10 @@ router.put("/tickets/:id/assignees", validateBody(setAssigneesInput), async (req
   if (!canManageAssignees(actor, refOf(plainOf(ticket)))) {
     throw new AppError(403, "forbidden", "Solo el supervisor del área asigna responsables");
   }
+  const status = ticket.get("status") as string;
+  if (status === "resolved" || FINAL_TICKET_STATUSES.includes(status as never)) {
+    throw new AppError(409, "ticket_closed", "Un ticket resuelto o cerrado ya no cambia de responsables");
+  }
 
   const unique = [...new Set(input.assigneeIds)];
   if (unique.length) {
@@ -688,7 +692,7 @@ router.post("/tickets/:id/messages", validateBody(createMessageInput), async (re
 
   // Una nota interna solo avisa a los demás responsables, nunca al solicitante, y su evento de
   // socket no entra en la sala del ticket, donde está el solicitante (spec §10.4).
-  if (input.type === "public") await notifyPublicReply(ticket, actor, fromRequester);
+  if (input.type === "public") await notifyPublicReply(ticket, actor, fromRequester, input.body);
   else await notifyInternalNote(ticket, actor);
   broadcastMessage(ticket, messageId, input.type, at, actor.id);
   broadcastTicket(ticket);

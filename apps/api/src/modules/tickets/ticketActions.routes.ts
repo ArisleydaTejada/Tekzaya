@@ -57,8 +57,8 @@ router.post("/tickets/:id/transfer", validateBody(transferTicketInput), async (r
   if (!canTransfer(actor, ref)) {
     throw new AppError(403, "forbidden", "Solo sus responsables o el supervisor pueden transferirlo");
   }
-  if (FINAL_TICKET_STATUSES.includes(ref.status as never)) {
-    throw new AppError(409, "ticket_closed", "Un ticket cerrado ya no se transfiere");
+  if (ref.status === "resolved" || FINAL_TICKET_STATUSES.includes(ref.status as never)) {
+    throw new AppError(409, "ticket_closed", "Un ticket resuelto o cerrado ya no se transfiere");
   }
   if (input.areaId === ref.areaId) {
     throw new AppError(422, "validation_error", "El ticket ya está en esa área");

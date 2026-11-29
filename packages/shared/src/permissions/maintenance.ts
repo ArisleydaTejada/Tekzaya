@@ -107,12 +107,17 @@ export function canTakeWorkOrder(actor: Actor, order: WorkOrderRef): boolean {
 }
 
 /**
- * Registrar horas, repuestos y costos, y mover el estado: quien la atiende o su
- * supervisor. Mismo criterio que cambiar el estado de un ticket: ver una orden
- * no es poder cargarle horas.
+ * Registrar horas, repuestos y costos, marcar la lista y mover el estado: solo
+ * quien la atiende. El supervisor (o el admin) que quiera trabajarla primero la
+ * toma, para que la orden diga siempre quién hizo el trabajo.
  */
 export function canWorkOnWorkOrder(actor: Actor, order: WorkOrderRef): boolean {
-  return order.assigneeIds.includes(actor.id) || isSupervisorOf(actor, order.areaId);
+  return order.assigneeIds.includes(actor.id);
+}
+
+/** Cancelarla: quien la atiende o el supervisor del área, que reparte el trabajo. */
+export function canCancelWorkOrder(actor: Actor, order: WorkOrderRef): boolean {
+  return canWorkOnWorkOrder(actor, order) || isSupervisorOf(actor, order.areaId);
 }
 
 /** Asignar la OT a otros: el supervisor del área. */

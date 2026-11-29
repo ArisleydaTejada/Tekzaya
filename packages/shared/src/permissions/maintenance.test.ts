@@ -16,6 +16,7 @@ import {
   canViewSpareParts,
   canViewWorkOrder,
   canWorkOnWorkOrder,
+  canCancelWorkOrder,
   type AssetRef,
   type WorkOrderRef,
 } from "./maintenance";
@@ -218,10 +219,12 @@ describe("tomar una OT, registrar horas y repuestos", () => {
     expect(canTakeWorkOrder(rrhh, ordenIT)).toBe(false);
   });
 
-  it("carga horas y repuestos quien la atiende o su supervisor", () => {
+  it("carga horas y repuestos solo quien la atiende; el supervisor primero la toma", () => {
     expect(canWorkOnWorkOrder(tecnicoIT, ordenIT)).toBe(true);
-    expect(canWorkOnWorkOrder(supervisorIT, ordenIT)).toBe(true);
-    expect(canWorkOnWorkOrder(admin, ordenIT)).toBe(true);
+    expect(canWorkOnWorkOrder(supervisorIT, ordenIT)).toBe(false);
+    expect(canWorkOnWorkOrder(admin, ordenIT)).toBe(false);
+    expect(canCancelWorkOrder(supervisorIT, ordenIT)).toBe(true);
+    expect(canCancelWorkOrder(otroTecnicoIT, ordenIT)).toBe(false);
     expect(canWorkOnWorkOrder(otroTecnicoIT, ordenIT)).toBe(false);
     expect(canWorkOnWorkOrder(rrhh, ordenIT)).toBe(false);
   });

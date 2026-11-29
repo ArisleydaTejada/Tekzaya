@@ -219,6 +219,20 @@ describe("reglas de gestión", () => {
     expect((await create(await loginAs(fixture.users.admin.email), body)).status).toBe(201);
   });
 
+  it("no acepta una compra en el futuro ni una garantía que vence antes de la compra", async () => {
+    const supervisor = await loginAs(fixture.users.supIt.email);
+    const today = todayKey("America/La_Paz");
+    const base = { name: "Laptop", areaId: String(fixture.areas.it) };
+    expect((await create(supervisor, { ...base, purchaseDate: addDaysToKey(today, 30) })).status).toBe(422);
+    expect(
+      (await create(supervisor, { ...base, purchaseDate: "2025-05-01", warrantyUntil: "2025-01-01" })).status,
+    ).toBe(422);
+    const ok = await create(supervisor, { ...base, purchaseDate: "2025-05-01", warrantyUntil: addDaysToKey(today, 365) });
+    expect(ok.status).toBe(201);
+    const edited = await supervisor.patch(`/api/v1/assets/${ok.body.id}`).send({ purchaseDate: addDaysToKey(today, 2) });
+    expect(edited.status).toBe(422);
+  });
+
   it("no pasa un equipo a un área que no supervisa", async () => {
     const supervisor = await loginAs(fixture.users.supIt.email);
     const created = await create(supervisor, { name: "Laptop", areaId: String(fixture.areas.it) });

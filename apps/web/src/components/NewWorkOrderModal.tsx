@@ -6,8 +6,9 @@ import {
   type WorkOrderDetail,
   type WorkOrderType,
 } from "@tekzaya/shared";
-import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { useDeferredValue, useState } from "react";
+import { assetKeys, listAssets } from "../api/assets";
 import { createWorkOrder } from "../api/workOrders";
 import { useOnOpen } from "../lib/useOnOpen";
 import { Modal } from "./Modal";
@@ -19,7 +20,8 @@ const labelClass = "mb-1 block text-xs font-medium text-[var(--content-ink-dim)]
 
 /**
  * OT que no nace de un ticket (plan A3). "¿Queda fuera de servicio?" no trae respuesta marcada:
- * de ella depende el tiempo de parada.
+ * de ella depende el tiempo de parada. Sin `asset` (desde la lista de órdenes) se elige el
+ * equipo entre los que mantiene el área de quien la abre.
  */
 export function NewWorkOrderModal({
   open,
@@ -28,7 +30,7 @@ export function NewWorkOrderModal({
   onCreated,
 }: {
   open: boolean;
-  asset: AssetDetail;
+  asset?: Pick<AssetDetail, "id" | "number">;
   onClose: () => void;
   onCreated: (order: WorkOrderDetail) => void;
 }) {
@@ -38,8 +40,22 @@ export function NewWorkOrderModal({
   const [outOfService, setOutOfService] = useState<boolean | null>(null);
   const [scheduledFor, setScheduledFor] = useState("");
   const [checklist, setChecklist] = useState("");
+  const [picked, setPicked] = useState<{ id: string; number: number; name: string } | null>(null);
+  const [assetSearch, setAssetSearch] = useState("");
+  const q = useDeferredValue(assetSearch.trim());
+  const target = asset ?? picked;
+
+  const { data: options } = useQuery({
+    queryKey: assetKeys.list({ q: q || undefined, limit: 20 }),
+    queryFn: () => listAssets({ q: q || undefined, limit: 20 }),
+    enabled: open && !asset,
+    placeholderData: keepPreviousData,
+  });
+  const candidates = (options?.items ?? []).filter((item) => item.permissions.createWorkOrder && item.status !== "retired");
 
   useOnOpen(open, () => {
+    setPicked(null);
+    setAssetSearch("");
     setType("corrective");
     setTitle("");
     setDescription("");
@@ -51,7 +67,7 @@ export function NewWorkOrderModal({
   const create = useMutation({
     mutationFn: () =>
       createWorkOrder({
-        assetId: asset.id,
+        assetId: target!.id,
         type,
         title: title.trim(),
         description: description.trim() || undefined,
@@ -65,13 +81,13 @@ export function NewWorkOrderModal({
     onSuccess: onCreated,
   });
 
-  const valid = title.trim().length >= 5 && outOfService !== null;
+  const valid = Boolean(target) && title.trim().length >= 5 && outOfService !== null;
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={`Nueva orden para ${formatAssetNumber(asset.number)}`}
+      title={target ? `Nueva orden para ${formatAssetNumber(target.number)}` : "Nueva orden de trabajo"}
       wide
       footer={
         <>
@@ -94,6 +110,54 @@ export function NewWorkOrderModal({
         </p>
       )}
       <div className="space-y-3">
+        {!asset && (
+          <div>
+            <label htmlFor="new-order-asset" className={labelClass}>
+              Equipo
+            </label>
+            {picked ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--content-border)] px-3 py-2 text-sm text-[var(--content-ink)]">
+                <span className="min-w-0 truncate">
+                  <span className="tabular text-[var(--content-ink-dim)]">{formatAssetNumber(picked.number)}</span> · {picked.name}
+                </span>
+                <button type="button" onClick={() => setPicked(null)} className="shrink-0 text-xs font-medium text-accent-ink hover:underline">
+                  Cambiar
+                </button>
+              </div>
+            ) : (
+              <>
+                <input
+                  id="new-order-asset"
+                  value={assetSearch}
+                  onChange={(event) => setAssetSearch(event.target.value)}
+                  placeholder="Busca por número, nombre o serie…"
+                  className={inputClass}
+                  autoComplete="off"
+                />
+                <ul className="mt-1.5 max-h-44 overflow-y-auto rounded-lg border border-[var(--content-border)]" aria-label="Equipos">
+                  {candidates.length === 0 && (
+                    <li className="px-3 py-2 text-sm text-[var(--content-ink-dim)]">
+                      {options ? "No hay equipos de tu área con ese criterio." : "Buscando…"}
+                    </li>
+                  )}
+                  {candidates.map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => setPicked({ id: item.id, number: item.number, name: item.name })}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
+                      >
+                        <span className="tabular text-[var(--content-ink-dim)]">{formatAssetNumber(item.number)}</span>
+                        <span className="min-w-0 truncate">{item.name}</span>
+                        {item.location && <span className="ml-auto shrink-0 text-xs text-[var(--content-ink-dim)]">{item.location}</span>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
         <fieldset>
           <legend className={labelClass}>Tipo</legend>
           <div className="flex gap-4">

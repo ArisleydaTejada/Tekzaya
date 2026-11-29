@@ -84,7 +84,8 @@ const settingsSchema = new Schema(
     _id: { type: String, default: settingsId },
     slaPolicies: { type: Schema.Types.Mixed, default: () => DEFAULT_SETTINGS.slaPolicies },
     businessHours: { type: Schema.Types.Mixed, default: () => DEFAULT_SETTINGS.businessHours },
-    holidays: { type: [String], default: [] },
+    // Antes solo fechas; ahora { date, name, annual }. Mixed lee los dos.
+    holidays: { type: [Schema.Types.Mixed], default: [] },
     autoCloseResolvedDays: { type: Number, default: DEFAULT_SETTINGS.autoCloseResolvedDays },
     onHoldReminderDays: { type: Number, default: DEFAULT_SETTINGS.onHoldReminderDays },
     onHoldAutoCloseDays: { type: Number, default: DEFAULT_SETTINGS.onHoldAutoCloseDays },

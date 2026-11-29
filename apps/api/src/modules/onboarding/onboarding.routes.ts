@@ -60,18 +60,23 @@ const SAMPLE_TICKETS = [
 ] as const;
 
 /** Siembra unos pocos tickets, activos y un preventivo para explorar la app. */
-router.post("/onboarding/sample", async (_req, res) => {
+router.post("/onboarding/sample", async (req, res) => {
   const tenantId = requireTenantId("Bienvenida");
   const tenant = await Tenant.findById(tenantId).select("onboarding").lean();
   if (tenant?.onboarding?.sample?.tickets?.length) {
     throw new AppError(409, "sample_exists", "Los datos de ejemplo ya están cargados");
   }
   const actorId = res.locals.actor.id;
-  const area = await Area.findOne({ isActive: { $ne: false }, receivesTickets: { $ne: false } })
-    .sort({ createdAt: 1 })
-    .select("_id")
-    .lean();
-  if (!area) throw new AppError(409, "no_area", "Crea primero un área que atienda tickets");
+  // El área la elige el cliente; sin elegir, la primera que atiende tickets.
+  const wanted = (req.body as { areaId?: unknown } | undefined)?.areaId;
+  const serving = { isActive: { $ne: false }, receivesTickets: { $ne: false } };
+  const area =
+    typeof wanted === "string" && Types.ObjectId.isValid(wanted)
+      ? await Area.findOne({ _id: wanted, ...serving }).select("_id").lean()
+      : await Area.findOne(serving).sort({ createdAt: 1 }).select("_id").lean();
+  if (!area) {
+    throw new AppError(409, "no_area", wanted ? "Esa área no existe o no atiende tickets" : "Crea primero un área que atienda tickets");
+  }
 
   const now = new Date();
   const assets = [];

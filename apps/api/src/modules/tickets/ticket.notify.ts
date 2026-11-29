@@ -5,7 +5,11 @@ import {
   type TicketStatus,
 } from "@tekzaya/shared";
 import type { Types } from "mongoose";
+import { tenantWebUrl } from "../../config/env";
+import { compose, sendMail } from "../../mail/mailer";
+import { Tenant } from "../../models/tenant.model";
 import { User } from "../../models/user.model";
+import { requireTenantId } from "../../tenancy/context";
 import { emitTicketMessage, emitTicketUpdated } from "../../realtime/realtime";
 import { availableAmong, areaMembersExcept, notify, supervisorsOf } from "../notifications/notifications.service";
 import { idOf, refOf, type LeanTicket, type TicketDoc } from "./ticket.access";
@@ -31,6 +35,49 @@ function without(userIds: readonly string[], actorId: string): string[] {
 
 const label = (ticket: TicketDoc): string =>
   `${formatTicketNumber(ticket.get("number"))} · ${ticket.get("title")}`;
+
+/**
+ * Copia por correo de los avisos que piden actuar: un ticket nuevo en el área y
+ * las respuestas entre solicitante y responsables. Un correo que no sale nunca
+ * rompe la acción que lo provocó.
+ */
+async function mailTicket(
+  userIds: readonly string[],
+  ticket: TicketDoc,
+  notice: { subject: string; title: string; paragraphs: string[] },
+): Promise<void> {
+  if (!userIds.length) return;
+  try {
+    const [users, tenant] = await Promise.all([
+      User.find({ _id: { $in: userIds }, status: "active" }).select("email").lean(),
+      Tenant.findById(requireTenantId("Correo de ticket")).select("name slug branding").lean(),
+    ]);
+    if (!tenant) return;
+    const url = `${tenantWebUrl(tenant.slug!)}/tickets/${formatTicketNumber(ticket.get("number"))}`;
+    await Promise.all(
+      users.map((user) =>
+        sendMail(
+          compose(user.email!, notice.subject, {
+            brand: tenant.name!,
+            color: tenant.branding?.primaryColor ?? null,
+            title: notice.title,
+            paragraphs: notice.paragraphs,
+            action: { label: "Abrir el ticket", url },
+          }),
+        ),
+      ),
+    );
+  } catch (error) {
+    console.warn("[mail] no se pudo avisar del ticket:", error instanceof Error ? error.message : error);
+  }
+}
+
+/** Un extracto del mensaje para el correo, sin hacerlo kilométrico. */
+const excerpt = (text: string | undefined): string[] => {
+  const clean = text?.trim();
+  if (!clean) return [];
+  return [clean.length > 600 ? `${clean.slice(0, 600)}…` : clean];
+};
 
 /** Avisa a la sala del ticket y a la del área de que algo cambió (spec §12). */
 export function broadcastTicket(ticket: TicketDoc): void {
@@ -87,6 +134,15 @@ export async function notifyTicketCreated(ticket: TicketDoc, actor: Actor): Prom
     ticketNumber: ticket.get("number"),
   });
 
+  // Por correo le llega a todo el que atiende el área (no solo al supervisor): así
+  // nadie depende de tener la aplicación abierta para enterarse de un ticket nuevo.
+  const team = new Set([...(await supervisorsOf(areaId)), ...(await areaMembersExcept(areaId, [actor.id]))]);
+  await mailTicket(without([...team], actor.id), ticket, {
+    subject: `${ticket.get("priority") === "urgent" ? "Urgente: n" : "N"}uevo ticket ${label(ticket)}`,
+    title: ticket.get("priority") === "urgent" ? "Ticket urgente en tu área" : "Nuevo ticket en tu área",
+    paragraphs: [label(ticket), ...excerpt(ticket.get("description") as string | undefined)],
+  });
+
   // "En nombre de un compañero": la persona tiene que enterarse de que existe un
   // ticket a su nombre, porque es ella quien recibirá las respuestas (spec §5.1).
   const requesterId = String(ticket.get("requesterId"));
@@ -140,6 +196,7 @@ export async function notifyPublicReply(
   ticket: TicketDoc,
   actor: Actor,
   fromRequester: boolean,
+  message?: string,
 ): Promise<void> {
   const plain = ticket.toObject() as LeanTicket;
   let audience: string[];
@@ -157,6 +214,17 @@ export async function notifyPublicReply(
     body: label(ticket),
     ticketId: idOf(ticket),
     ticketNumber: ticket.get("number"),
+  });
+
+  // Solicitante → responsables y responsables → solicitante también por correo.
+  const authorLabel = await authorName(actor);
+  await mailTicket(without([...new Set(audience)], actor.id), ticket, {
+    subject: `${fromRequester ? "Respuesta del solicitante" : "Respondieron a tu ticket"}: ${label(ticket)}`,
+    title: fromRequester ? "El solicitante respondió" : "Respondieron a tu ticket",
+    paragraphs: [
+      authorLabel ? `${authorLabel} escribió en ${label(ticket)}:` : `Nueva respuesta en ${label(ticket)}:`,
+      ...excerpt(message),
+    ],
   });
 
   // Si quien contesta es del área, los demás responsables también se enteran: el solicitante

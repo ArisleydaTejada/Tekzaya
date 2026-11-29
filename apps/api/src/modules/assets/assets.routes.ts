@@ -306,6 +306,22 @@ router.get("/assets/people", async (req, res) => {
   });
 });
 
+/**
+ * Un equipo no se compra en el futuro, y su garantía no puede vencer antes de
+ * comprarlo. "Hoy" es el día de la empresa, no el del servidor.
+ */
+async function assertDates(purchaseDate: string | null | undefined, warrantyUntil: string | null | undefined) {
+  if (purchaseDate) {
+    const settings = await getSettings();
+    if (purchaseDate > todayKey(settings.businessHours.timezone)) {
+      throw new AppError(422, "validation_error", "La fecha de compra no puede ser futura");
+    }
+  }
+  if (purchaseDate && warrantyUntil && warrantyUntil < purchaseDate) {
+    throw new AppError(422, "validation_error", "La garantía no puede vencer antes de la compra");
+  }
+}
+
 // ── Alta ──────────────────────────────────────────────────────
 
 router.post("/assets", validateBody(createAssetInput), async (req, res) => {
@@ -316,6 +332,7 @@ router.post("/assets", validateBody(createAssetInput), async (req, res) => {
     throw new AppError(403, "forbidden", "Solo el supervisor del área responsable da de alta sus equipos");
   }
   await assertReferences(input);
+  await assertDates(input.purchaseDate, input.warrantyUntil);
   await assertWithinLimit("assets");
 
   const _id = new Types.ObjectId();
@@ -373,6 +390,10 @@ router.patch("/assets/:id", validateBody(updateAssetInput), async (req, res) => 
     throw new AppError(403, "forbidden", "No puedes pasar el equipo a un área que no supervisas");
   }
   await assertReferences(input);
+  await assertDates(
+    input.purchaseDate === undefined ? asset.purchaseDate : input.purchaseDate,
+    input.warrantyUntil === undefined ? asset.warrantyUntil : input.warrantyUntil,
+  );
   const { photoIds, ...fields } = input;
 
   const $set: Record<string, unknown> = {};

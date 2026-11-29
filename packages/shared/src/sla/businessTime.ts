@@ -157,7 +157,9 @@ function zonedDay(date: CalendarDate, hours: BusinessHours): ZonedDay {
 function windowFor(date: CalendarDate, calendar: BusinessCalendar): DayWindow | null {
   const { hours, holidays } = calendar;
   if (!hours.days.includes(weekdayOf(date))) return null;
-  if (holidays.includes(dateKey(date))) return null;
+  // Un festivo anual se guarda como "MM-DD" y cuenta todos los años.
+  const key = dateKey(date);
+  if (holidays.includes(key) || holidays.includes(key.slice(5))) return null;
 
   const { startMs, endMs } = zonedDay(date, hours);
   return { startMs, endMs };

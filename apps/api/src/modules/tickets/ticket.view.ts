@@ -1,4 +1,5 @@
 import {
+  holidayKeys,
   canAnswerCsat,
   canCancel,
   canChangeCategory,
@@ -116,7 +117,7 @@ export async function hydrate(tickets: LeanTicket[]): Promise<Hydration> {
     areas: new Map(),
     supervisorsDontAttend: new Set(),
     categories: new Map(),
-    calendar: { hours: settings.businessHours, holidays: settings.holidays },
+    calendar: { hours: settings.businessHours, holidays: holidayKeys(settings.holidays) },
     onHoldAutoCloseDays: settings.onHoldAutoCloseDays,
   };
   for (const user of users) hydration.users.set(String(user._id), summaryOf(user));
@@ -254,6 +255,8 @@ function permissionsOf(
 ): Omit<TicketDetail["permissions"], "linkAsset" | "createWorkOrder"> {
   const ref = refOf(ticket);
   const supervisorsAttend = !h.supervisorsDontAttend.has(ref.areaId);
+  // Resuelto o cerrado, el trabajo del área terminó: ya no se reparte ni se mueve de área.
+  const live = !FINAL.includes(ref.status);
   return {
     viewInternalNotes: canReadInternalNotes(actor, ref),
     replyPublicly: canReplyPublicly(actor, ref),
@@ -261,15 +264,15 @@ function permissionsOf(
     changeStatus: canChangeStatus(actor, ref),
     changeCategory: canChangeCategory(actor, ref),
     changePriority: canChangePriority(actor, ref),
-    manageAssignees: canManageAssignees(actor, ref),
-    selfAssign: canSelfAssign(actor, ref, { supervisorsAttend }),
+    manageAssignees: live && canManageAssignees(actor, ref),
+    selfAssign: live && canSelfAssign(actor, ref, { supervisorsAttend }),
     cancel: canCancel(actor, ref),
-    transfer: canTransfer(actor, ref),
+    transfer: live && canTransfer(actor, ref),
     // Fusionar exige dos tickets; aquí solo se sabe del principal, así que se
     // comprueba contra sí mismo: quien no pase este filtro no pasará ninguno.
     merge: canMerge(actor, ref, ref) && !FINAL.includes(ref.status),
     unmerge: canUnmerge(actor, ref),
-    requestJoin: canRequestJoin(actor, ref),
+    requestJoin: live && canRequestJoin(actor, ref),
     // Una sola respuesta por ticket: con la encuesta ya contestada, el banner no
     // vuelve a ofrecerse aunque el ticket siga resuelto (spec §7.6).
     answerCsat: canAnswerCsat(actor, ref) && !ticket["csat"]?.rating,
