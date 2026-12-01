@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// Los mensajes que no se escriben a mano salen en español, no en inglés.
+z.config(z.locales.es());
+
 /** Identificador de MongoDB tal como viaja por la API: 24 caracteres hexadecimales. */
 export const objectId = z.string().regex(/^[0-9a-f]{24}$/i, "Identificador inválido");
 export type ObjectId = z.infer<typeof objectId>;

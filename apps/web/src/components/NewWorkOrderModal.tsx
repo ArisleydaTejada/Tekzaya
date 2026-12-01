@@ -8,6 +8,7 @@ import {
 } from "@tekzaya/shared";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
+import { Link } from "react-router-dom";
 import { assetKeys, listAssets } from "../api/assets";
 import { createWorkOrder } from "../api/workOrders";
 import { useOnOpen } from "../lib/useOnOpen";
@@ -169,9 +170,17 @@ export function NewWorkOrderModal({
             ))}
           </div>
           <p className="mt-1 text-xs text-[var(--content-ink-dim)]">
-            {type === "corrective"
-              ? "Una avería: queda como falla en la historia del equipo."
-              : "Mantenimiento programado: no cuenta como falla."}
+            {type === "corrective" ? (
+              "Una avería: queda como falla en la historia del equipo."
+            ) : (
+              <>
+                Un mantenimiento de una sola vez: no cuenta como falla. Si se repite cada cierto tiempo, crea un{" "}
+                <Link to="/preventivos" onClick={onClose} className="font-medium text-accent-ink hover:underline">
+                  plan en Preventivos
+                </Link>{" "}
+                y las órdenes se abrirán solas.
+              </>
+            )}
           </p>
         </fieldset>
         <label className="block">

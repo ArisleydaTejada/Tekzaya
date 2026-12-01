@@ -1,8 +1,8 @@
-import { addDaysToKey, formatWorkOrderNumber, generationDate } from "@tekzaya/shared";
+import { addDaysToKey, formatWorkOrderNumber } from "@tekzaya/shared";
 import { MaintenancePlan, WorkOrder } from "../models/maintenance.models";
 import { todayKey } from "../modules/assets/asset.view";
 import { notify, supervisorsOf } from "../modules/notifications/notifications.service";
-import { advanceFixed, notifyRoundOpened, openRound, type LeanPlan } from "../modules/plans/plan.rounds";
+import { generateIfDue, type LeanPlan } from "../modules/plans/plan.rounds";
 import { getSettings } from "../modules/settings/settings.service";
 import { OPEN_WORK_ORDER } from "../modules/workOrders/workOrder.lifecycle";
 
@@ -38,11 +38,9 @@ export async function runPreventiveJob(now = new Date()): Promise<PreventiveSumm
   }).lean()) as LeanPlan[];
 
   for (const plan of candidates) {
-    if (generationDate(plan.nextDueAt, plan.leadDays) > today) continue;
-    const opened = await openRound(plan, now);
-    summary.generated += opened.length;
-    await notifyRoundOpened(plan, opened);
-    if (plan.mode === "fixed" && (await advanceFixed(plan, today))) summary.advanced += 1;
+    const result = await generateIfDue(plan, today, now);
+    summary.generated += result.opened;
+    if (result.advanced) summary.advanced += 1;
   }
 
   summary.overdue = await notifyOverdue(today, now);

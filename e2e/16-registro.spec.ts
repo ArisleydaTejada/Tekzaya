@@ -20,7 +20,7 @@ test("una empresa se registra, confirma su correo, pasa el asistente y crea su p
   await expect(page.getByText("Disponible")).toBeVisible();
   await page.getByLabel("Tu nombre").fill(ADMIN.name);
   await page.getByLabel("Tu correo de trabajo").fill(ADMIN.email);
-  await page.getByLabel("Contraseña").fill(ADMIN.password);
+  await page.getByLabel("Contraseña", { exact: true }).fill(ADMIN.password);
   await page.getByRole("button", { name: "Crear mi espacio" }).click();
   await expect(page.getByRole("heading", { name: "Revisa tu correo" })).toBeVisible();
 

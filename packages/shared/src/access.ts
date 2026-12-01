@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TENANT_SLUG_PATTERN } from "./tenant";
-import { newPassword } from "./user";
+import { newPassword, personName } from "./user";
 
 /**
  * Login por empresa y alta de clientes (plan SaaS F3, §5).
@@ -131,9 +131,9 @@ export function passwordFor(policy: PasswordPolicy) {
 // ── Registro de una empresa nueva (§5.4) ──────────────────────
 
 export const signupInput = z.object({
-  companyName: z.string().trim().min(2, "Escribe el nombre de la empresa").max(80),
+  companyName: z.string().trim().min(2, "Escribe el nombre de la empresa").max(80, "El nombre es muy largo: máximo 80 caracteres"),
   slug: tenantSlug,
-  name: z.string().trim().min(2, "Escribe tu nombre").max(80),
+  name: personName,
   email: z.email("Escribe un correo válido").transform((value) => value.toLowerCase()),
   password: newPassword,
 });

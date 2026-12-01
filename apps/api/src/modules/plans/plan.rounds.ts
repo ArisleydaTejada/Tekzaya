@@ -1,4 +1,4 @@
-import { addPeriod, formatWorkOrderNumber, nextFixedDue, type PlanMode, type PlanUnit } from "@tekzaya/shared";
+import { addPeriod, formatWorkOrderNumber, generationDate, nextFixedDue, type PlanMode, type PlanUnit } from "@tekzaya/shared";
 import { Types } from "mongoose";
 import { Asset, MaintenancePlan, WorkOrder } from "../../models/maintenance.models";
 import { notify, supervisorsOf } from "../notifications/notifications.service";
@@ -110,6 +110,19 @@ export async function advanceFixed(plan: LeanPlan, today: string): Promise<strin
     { $set: { nextDueAt: next } },
   );
   return moved.modifiedCount > 0 ? next : null;
+}
+
+/**
+ * Abre la ronda si ya llegó su día de generación (`nextDueAt − leadDays`). Lo
+ * usa el trabajo diario y también crear, editar o reanudar un plan, para que un
+ * preventivo que ya toca no espere a la siguiente pasada del trabajo.
+ */
+export async function generateIfDue(plan: LeanPlan, today: string, at: Date): Promise<{ opened: number; advanced: boolean }> {
+  if (!plan.isActive || generationDate(plan.nextDueAt, plan.leadDays) > today) return { opened: 0, advanced: false };
+  const opened = await openRound(plan, at);
+  await notifyRoundOpened(plan, opened);
+  const advanced = plan.mode === "fixed" && (await advanceFixed(plan, today)) !== null;
+  return { opened: opened.length, advanced };
 }
 
 /** Aviso `preventive_due` a los supervisores del área: hay preventivos que repartir. */

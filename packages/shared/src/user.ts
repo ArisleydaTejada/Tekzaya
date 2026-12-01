@@ -74,11 +74,13 @@ export function roleFitsArea(
 export const ROLE_OUTSIDE_SERVICE_AREA =
   "Esa área no atiende tickets: quien está en ella solo puede ser solicitante";
 
-const personName = z
+/** Nombre de una persona: letras (con tildes), espacios, apóstrofos, guiones y puntos. */
+export const personName = z
   .string()
   .trim()
   .min(2, "Escribe al menos 2 caracteres")
-  .max(80, "Máximo 80 caracteres");
+  .max(80, "El nombre es muy largo: máximo 80 caracteres")
+  .regex(/^[\p{L}][\p{L}\p{M} .'’-]*$/u, "El nombre solo puede llevar letras, sin números ni símbolos");
 
 export const updateAvailabilityInput = z.object({
   state: availabilityState,

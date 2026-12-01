@@ -34,7 +34,7 @@ import { assetRefOf, type LeanAsset } from "../assets/asset.access";
 import { todayKey } from "../assets/asset.view";
 import { routeParam } from "../tickets/ticket.access";
 import { OPEN_WORK_ORDER } from "../workOrders/workOrder.lifecycle";
-import { coverageFilter, type LeanPlan } from "./plan.rounds";
+import { coverageFilter, generateIfDue, type LeanPlan } from "./plan.rounds";
 import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 
 /**
@@ -308,6 +308,7 @@ router.post("/maintenance-plans", validateBody(createPlanInput), async (req, res
     createdById: actor.id,
   });
   await checkLimitAlerts("preventivePlans");
+  await generateNowIfDue(plan._id, today);
   await sendPlan(res, plan._id, actor, 201);
 });
 
@@ -341,6 +342,7 @@ router.patch("/maintenance-plans/:id", validateBody(updatePlanInput), async (req
   if (mode === "fixed" && recurrenceChanged) $set["startsOn"] = input.nextDueAt ?? plan.nextDueAt;
 
   if (Object.keys($set).length) await MaintenancePlan.updateOne({ _id: plan._id }, { $set });
+  await generateNowIfDue(plan._id, today);
   await sendPlan(res, plan._id, actor);
 });
 
@@ -378,7 +380,14 @@ router.post("/maintenance-plans/:id/resume", async (req, res) => {
         ? nextFixedDue(plan, plan.nextDueAt, addDaysToKey(today, -1))
         : today;
   await MaintenancePlan.updateOne({ _id: plan._id }, { $set: { isActive: true, nextDueAt } });
+  await generateNowIfDue(plan._id, today);
   await sendPlan(res, plan._id, actor);
 });
+
+/** Si el plan ya está en su día de generación, abre sus OT ahora y no en la próxima pasada del trabajo. */
+async function generateNowIfDue(planId: Types.ObjectId, today: string): Promise<void> {
+  const plan = (await MaintenancePlan.findById(planId).lean()) as LeanPlan | null;
+  if (plan) await generateIfDue(plan, today, new Date());
+}
 
 export default router;

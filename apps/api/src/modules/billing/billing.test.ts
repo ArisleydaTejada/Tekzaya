@@ -49,7 +49,7 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 
 const invite = (agent: request.Agent, n: number, role?: "requester") =>
   agent.post("/api/v1/users").send({
-    name: `Persona ${n}`,
+    name: `Persona ${String.fromCharCode(64 + n)}`,
     email: `persona${n}@tekzaya.test`,
     areaId: String(fixture.areas.it),
     ...(role ? { role } : {}),
@@ -256,7 +256,7 @@ describe("cupo de IA", () => {
 
 describe("administradores", () => {
   const inviteAdmin = (agent: request.Agent, n: number) =>
-    agent.post("/api/v1/users").send({ name: `Admin ${n}`, email: `admin${n}@tekzaya.test`, areaId: String(fixture.areas.it), role: "admin" });
+    agent.post("/api/v1/users").send({ name: `Admin ${String.fromCharCode(64 + n)}`, email: `admin${n}@tekzaya.test`, areaId: String(fixture.areas.it), role: "admin" });
 
   it("no cuentan como técnicos y tienen su propio tope: 1 en Básico, 2 en Profesional, 4 en Empresa", async () => {
     expect(PLAN_CATALOG.map((plan) => plan.limits.maxAdmins)).toEqual([1, 2, 4]);

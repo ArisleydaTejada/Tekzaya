@@ -6,7 +6,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { acceptInvite, readAccessLink, resetPassword } from "../api/admin";
 import { ME_QUERY_KEY } from "../auth/AuthContext";
 import { LogoLockup } from "../components/Logo";
-import { AlertIcon, CheckIcon } from "../components/icons";
+import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon } from "../components/icons";
 
 /**
  * Destino del enlace del administrador: estrenar la cuenta o cambiar una contraseña olvidada
@@ -19,6 +19,7 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
   const token = params.get("token") ?? "";
 
   const [password, setPassword] = useState("");
+  const [revealed, setRevealed] = useState(false);
   const [repeat, setRepeat] = useState("");
   const [touched, setTouched] = useState(false);
 
@@ -97,15 +98,26 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
             >
               Contraseña
             </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              onBlur={() => setTouched(true)}
-              className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
-            />
+            <div className="relative">
+              <input
+                id="password"
+                type={revealed ? "text" : "password"}
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                onBlur={() => setTouched(true)}
+                className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] py-2 pl-3 pr-10 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
+              />
+              <button
+                type="button"
+                onClick={() => setRevealed((value) => !value)}
+                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[var(--content-ink-dim)] transition-colors hover:text-[var(--content-ink)]"
+                aria-label={revealed ? "Ocultar contraseñas" : "Mostrar contraseñas"}
+                aria-pressed={revealed}
+              >
+                {revealed ? <EyeOffIcon /> : <EyeIcon />}
+              </button>
+            </div>
             {touched && !check.success && (
               <p className="mt-1.5 text-xs text-red">{check.error.issues[0]!.message}</p>
             )}
@@ -118,7 +130,7 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
             </label>
             <input
               id="repeat"
-              type="password"
+              type={revealed ? "text" : "password"}
               autoComplete="new-password"
               value={repeat}
               onChange={(event) => setRepeat(event.target.value)}

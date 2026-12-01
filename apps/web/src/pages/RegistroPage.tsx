@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { checkSlug, signup } from "../api/access";
 import { AuthCard, INPUT_CLASS, LABEL_CLASS, platformHost } from "../components/AuthCard";
-import { AlertIcon, CheckIcon, MailIcon } from "../components/icons";
+import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon, MailIcon } from "../components/icons";
 
 /**
  * Registro de una empresa (plan SaaS §5.4): nombre, subdominio validado en vivo
@@ -13,6 +13,7 @@ import { AlertIcon, CheckIcon, MailIcon } from "../components/icons";
 export default function RegistroPage() {
   const [form, setForm] = useState({ companyName: "", slug: "", name: "", email: "", password: "" });
   const [slugEdited, setSlugEdited] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [debouncedSlug, setDebouncedSlug] = useState("");
 
@@ -146,7 +147,25 @@ export default function RegistroPage() {
         <label htmlFor="password" className={LABEL_CLASS}>
           Contraseña
         </label>
-        <input id="password" type="password" className={INPUT_CLASS} value={form.password} onChange={(e) => set("password")(e.target.value)} autoComplete="new-password" />
+        <div className="relative">
+          <input
+            id="password"
+            type={revealed ? "text" : "password"}
+            className={`${INPUT_CLASS} pr-10`}
+            value={form.password}
+            onChange={(e) => set("password")(e.target.value)}
+            autoComplete="new-password"
+          />
+          <button
+            type="button"
+            onClick={() => setRevealed((value) => !value)}
+            className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[var(--content-ink-dim)] transition-colors hover:text-[var(--content-ink)]"
+            aria-label={revealed ? "Ocultar contraseña" : "Mostrar contraseña"}
+            aria-pressed={revealed}
+          >
+            {revealed ? <EyeOffIcon /> : <EyeIcon />}
+          </button>
+        </div>
         <p className={`mt-1.5 text-xs ${errors["password"] ? "text-red" : "text-[var(--content-ink-dim)]"}`}>
           {errors["password"] ?? "Al menos 10 caracteres, combinando letras y números."}
         </p>

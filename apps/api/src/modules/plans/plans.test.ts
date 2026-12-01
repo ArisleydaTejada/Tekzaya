@@ -278,7 +278,7 @@ describe("planes por la API", () => {
     const hvac = await seedAsset();
     const supervisor = await loginAs(fixture.users.supIt.email);
     const startsOn = addDaysToKey(today(), -10);
-    const body = { title: "Revisión semanal", assetId: String(hvac._id), every: 1, unit: "week", startsOn };
+    const body = { title: "Revisión semanal", assetId: String(hvac._id), every: 1, unit: "week", startsOn, leadDays: 0 };
 
     const fixed = await supervisor.post("/api/v1/maintenance-plans").send({ ...body, mode: "fixed" });
     expect(fixed.status).toBe(201);
@@ -286,6 +286,24 @@ describe("planes por la API", () => {
 
     const fromLast = await supervisor.post("/api/v1/maintenance-plans").send({ ...body, mode: "from_last" });
     expect(fromLast.status).toBe(422);
+  });
+
+  it("un plan que ya está en su antelación abre la OT al crearlo, sin esperar al trabajo diario", async () => {
+    const hvac = await seedAsset();
+    const supervisor = await loginAs(fixture.users.supIt.email);
+    const body = { title: "Limpieza de filtros", assetId: String(hvac._id), every: 1, unit: "month", startsOn: today(), leadDays: 7 };
+
+    const created = await supervisor.post("/api/v1/maintenance-plans").send({ ...body, mode: "fixed" });
+    expect(created.status).toBe(201);
+    const orders = await WorkOrder.find({ planId: created.body.id }).lean();
+    expect(orders).toHaveLength(1);
+    expect(orders[0]!.scheduledFor).toBe(today());
+    expect(created.body.nextDueAt).not.toBe(today());
+
+    const later = await supervisor
+      .post("/api/v1/maintenance-plans")
+      .send({ ...body, title: "Revisión anual", startsOn: addDaysToKey(today(), 30), mode: "fixed" });
+    expect(await WorkOrder.countDocuments({ planId: later.body.id })).toBe(0);
   });
 
   it("permisos: el técnico y RRHH ven sin gestionar; otra área ni lo ve", async () => {
