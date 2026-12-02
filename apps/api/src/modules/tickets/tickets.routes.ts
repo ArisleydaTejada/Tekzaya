@@ -8,6 +8,7 @@ import {
   canReadInternalNotes,
   canReplyPublicly,
   canSelfAssign,
+  isAreaMember,
   canWriteInternalNote,
   computeTicketSla,
   createMessageInput,
@@ -35,10 +36,11 @@ import { Types, type PipelineStage } from "mongoose";
 import { AppError } from "../../middleware/errors";
 import { validateBody, validateQuery } from "../../middleware/validate";
 import { Area } from "../../models/area.model";
-import { nextTicketNumber } from "../../models/counter.model";
+import { nextNumber } from "../../models/counter.model";
 import { Message } from "../../models/message.model";
 import { Ticket } from "../../models/ticket.model";
 import { User } from "../../models/user.model";
+import { loadLinkableAsset } from "../assets/asset.ticket";
 import { bindAttachments } from "../attachments/attachments.service";
 import { getCalendar, slaPolicyFor } from "../settings/settings.service";
 import {
@@ -55,6 +57,7 @@ import {
   broadcastMessage,
   broadcastTicket,
   notifyAssigned,
+  notifyInternalNote,
   notifyPublicReply,
   notifyStatusChange,
   notifyTicketCreated,
@@ -219,6 +222,9 @@ router.post("/tickets", validateBody(createTicketInput), async (req, res) => {
   if (!area || area.isActive === false) {
     throw new AppError(422, "validation_error", "Esa área no existe o está desactivada");
   }
+  if (area.receivesTickets === false) {
+    throw new AppError(422, "validation_error", "Esa área no atiende tickets");
+  }
 
   const category = input.categoryId
     ? area.categories?.find((item) => String(item._id) === input.categoryId)
@@ -240,6 +246,18 @@ router.post("/tickets", validateBody(createTicketInput), async (req, res) => {
     requesterId = input.requesterId;
   }
 
+  // ── Equipo afectado (plan A2) ──
+  // Vincularlo no registra ninguna falla: la falla nace con la OT correctiva.
+  const asset = input.assetId
+    ? await loadLinkableAsset(input.assetId, actor, {
+        areaId: input.areaId,
+        requesterId,
+        createdById: actor.id,
+        assigneeIds: [],
+        status: "open",
+      })
+    : null;
+
   // Nace en "media" y la ajusta quien lo recibe. La IA puede proponer otra, pero
   // solo cuando alguien pulsa "Clasificar con IA": crear un ticket no gasta cuota.
   // El SLA se calcula igual, así que el ticket nace con plazo (spec §6.3).
@@ -254,13 +272,14 @@ router.post("/tickets", validateBody(createTicketInput), async (req, res) => {
 
   const ticket = await Ticket.create({
     _id: ticketId,
-    number: await nextTicketNumber(),
+    number: await nextNumber("ticket"),
     title: input.title,
     description: input.description,
     requesterId,
     createdById: actor.id,
     areaId: input.areaId,
     ...(category ? { categoryId: category._id } : {}),
+    ...(asset ? { assetId: asset._id } : {}),
     assigneeIds: [],
     status: "open",
     priority,
@@ -328,15 +347,21 @@ async function recordPublicNote(
   actor: Actor,
   body: string,
   at: Date,
+  attachmentIds: readonly string[] = [],
 ): Promise<void> {
+  const messageId = new Types.ObjectId();
+  const attached = await bindAttachments(attachmentIds, actor.id, idOf(ticket), messageId);
   await Message.create({
+    _id: messageId,
     ticketId: idOf(ticket),
     authorId: actor.id,
     type: "public",
     body,
+    attachments: [...attachmentIds],
     createdAt: at,
     updatedAt: at,
   });
+  if (attached) ticket.set("attachmentsCount", (ticket.get("attachmentsCount") ?? 0) + attached);
   ticket.set("lastPublicReplyAt", at);
   ticket.set("stats.publicMessageCount", (ticket.get("stats")?.publicMessageCount ?? 0) + 1);
   if (!ticket.get("sla")?.firstResponseAt && !isOwnTicket(actor, refOf(plainOf(ticket)))) {
@@ -400,7 +425,7 @@ router.patch("/tickets/:id", validateBody(updateTicketInput), async (req, res) =
       to: input.status,
       ...(input.note ? { reason: input.note } : {}),
     });
-    if (input.note) await recordPublicNote(ticket, actor, input.note, at);
+    if (input.note) await recordPublicNote(ticket, actor, input.note, at, input.attachmentIds);
   }
 
   if (!events.length) {
@@ -473,6 +498,12 @@ async function saveAssignees(
   broadcastTicket(ticket);
 }
 
+/** Si los supervisores del área toman tickets (las áreas antiguas, sí). */
+async function supervisorsAttend(areaId: unknown): Promise<boolean> {
+  const area = await Area.findById(areaId).select("supervisorsAttend").lean();
+  return area?.supervisorsAttend !== false;
+}
+
 router.put("/tickets/:id/assignees", validateBody(setAssigneesInput), async (req, res) => {
   const actor = res.locals.actor;
   const input = req.body as SetAssigneesInput;
@@ -480,6 +511,10 @@ router.put("/tickets/:id/assignees", validateBody(setAssigneesInput), async (req
 
   if (!canManageAssignees(actor, refOf(plainOf(ticket)))) {
     throw new AppError(403, "forbidden", "Solo el supervisor del área asigna responsables");
+  }
+  const status = ticket.get("status") as string;
+  if (status === "resolved" || FINAL_TICKET_STATUSES.includes(status as never)) {
+    throw new AppError(409, "ticket_closed", "Un ticket resuelto o cerrado ya no cambia de responsables");
   }
 
   const unique = [...new Set(input.assigneeIds)];
@@ -492,6 +527,31 @@ router.put("/tickets/:id/assignees", validateBody(setAssigneesInput), async (req
     if (members !== unique.length) {
       throw new AppError(422, "validation_error", "Solo puedes asignar a personas activas del área");
     }
+
+    // El supervisor solo atiende si su área lo permite; quien ya estaba asignado se queda.
+    const before = new Set((ticket.get("assigneeIds") as unknown[]).map(String));
+    const incoming = unique.filter((id) => !before.has(id));
+    if (incoming.length && !(await supervisorsAttend(ticket.get("areaId")))) {
+      const supervisor = await User.findOne({ _id: { $in: incoming }, isAreaSupervisor: true }).select("name").lean();
+      if (supervisor) {
+        throw new AppError(422, "validation_error", `${supervisor.name} supervisa el área, y en esta área los supervisores no atienden tickets`);
+      }
+    }
+
+    // Solo cuentan los que llegan nuevos: quien ya era responsable antes de
+    // ausentarse sigue en la lista hasta que el supervisor decida quitarlo.
+    const previous = new Set((ticket.get("assigneeIds") as unknown[]).map(String));
+    const added = unique.filter((id) => !previous.has(id));
+    const away = await User.find({ _id: { $in: added }, "availability.state": "away" })
+      .select("name")
+      .lean();
+    if (away.length) {
+      throw new AppError(
+        422,
+        "validation_error",
+        `${away.map((user) => user.name).join(", ")} ${away.length === 1 ? "está ausente" : "están ausentes"} y no se le pueden asignar tickets`,
+      );
+    }
   }
 
   await saveAssignees(ticket, unique, actor, new Date());
@@ -503,8 +563,14 @@ router.post("/tickets/:id/take", async (req, res) => {
   const ticket = await loadVisibleTicket(routeParam(req.params["id"]), actor);
   const ref = refOf(plainOf(ticket));
 
-  if (!canSelfAssign(actor, ref)) {
-    throw new AppError(403, "forbidden", "Solo el área que atiende el ticket puede tomarlo");
+  if (!canSelfAssign(actor, ref, { supervisorsAttend: await supervisorsAttend(ref.areaId) })) {
+    throw new AppError(
+      403,
+      "forbidden",
+      actor.isAreaSupervisor && isAreaMember(actor, ref.areaId)
+        ? "En esta área los supervisores no atienden tickets"
+        : "Solo el área que atiende el ticket puede tomarlo",
+    );
   }
   if (FINAL_TICKET_STATUSES.includes(ref.status as never)) {
     throw new AppError(409, "invalid_transition", "Este ticket ya está cerrado");
@@ -624,9 +690,10 @@ router.post("/tickets/:id/messages", validateBody(createMessageInput), async (re
   ticket.set("lastActivityAt", at);
   await ticket.save();
 
-  // Una nota interna no genera aviso para nadie de fuera y su evento de socket no
-  // entra en la sala del ticket, donde está el solicitante (spec §10.4).
-  if (input.type === "public") await notifyPublicReply(ticket, actor, fromRequester);
+  // Una nota interna solo avisa a los demás responsables, nunca al solicitante, y su evento de
+  // socket no entra en la sala del ticket, donde está el solicitante (spec §10.4).
+  if (input.type === "public") await notifyPublicReply(ticket, actor, fromRequester, input.body);
+  else await notifyInternalNote(ticket, actor);
   broadcastMessage(ticket, messageId, input.type, at, actor.id);
   broadcastTicket(ticket);
 

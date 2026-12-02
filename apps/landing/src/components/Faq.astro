@@ -1,0 +1,62 @@
+---
+import { TRIAL_DAYS } from "@tekzaya/shared";
+
+/**
+ * Preguntas frecuentes (§9.2, sección 8): responden las objeciones antes de que
+ * frenen la prueba. `<details>` nativo: funciona sin JavaScript y con teclado.
+ */
+const QUESTIONS = [
+  {
+    q: "¿Qué es un técnico?",
+    a: "Quien atiende: responde tickets o trabaja órdenes de mantenimiento. Los administradores también cuentan, porque también atienden. Cada plan admite hasta cierto número de técnicos; para tener más, se sube de plan.",
+  },
+  {
+    q: "¿Los solicitantes pagan?",
+    a: "No. Las personas que solo piden ayuda son ilimitadas en todos los planes: puedes darle acceso a toda la empresa sin que suba el precio.",
+  },
+  {
+    q: "¿Cuánto cuesta?",
+    a: "Un precio fijo al mes por empresa, según el plan, tenga los técnicos que tenga dentro de su límite. Si pagas el año, son 10 meses: 2 gratis.",
+  },
+  {
+    q: "¿Puedo cambiar de plan?",
+    a: "Cuando quieras, desde Administración → Plan y facturación. Se cobra o se acredita solo la diferencia de los días que faltan. Si bajas de plan y usas más de lo que permite, tienes 14 días para ajustarte.",
+  },
+  {
+    q: "¿Qué pasa al terminar la prueba?",
+    a: `La prueba dura ${TRIAL_DAYS} días con todo el plan Profesional y no pide tarjeta. Al terminar eliges un plan. Si no lo haces, tu equipo sigue trabajando 7 días más, luego la cuenta queda en solo lectura y tus datos se conservan.`,
+  },
+  {
+    q: "¿Dónde se guardan mis datos?",
+    a: "Cada empresa tiene su espacio, con su propia dirección, y sus datos están aislados de los de las demás. Solo entra quien tú invitas, con contraseña o con Google.",
+  },
+  {
+    q: "¿Se cobra de verdad?",
+    a: "No. Tekzaya es un proyecto académico: el pago es una simulación con tarjetas de prueba y no se mueve dinero.",
+  },
+];
+---
+
+<section id="preguntas" aria-labelledby="preguntas-titulo" class="border-t border-[var(--content-border)]">
+  <div class="mx-auto grid max-w-7xl gap-10 px-4 py-20 sm:px-6 lg:grid-cols-12 lg:px-8 lg:py-28">
+    <div class="lg:col-span-4" data-reveal>
+      <h2 id="preguntas-titulo" class="font-display text-3xl font-semibold tracking-tight md:text-4xl">Preguntas frecuentes</h2>
+      <p class="mt-4 text-lg leading-relaxed text-[var(--content-ink-dim)]">Lo que suelen preguntar antes de empezar.</p>
+    </div>
+    <div class="divide-y divide-[var(--content-border)] border-y border-[var(--content-border)] lg:col-span-8">
+      {
+        QUESTIONS.map((item) => (
+          <details class="group py-1">
+            <summary class="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-3 font-display text-lg font-semibold [&::-webkit-details-marker]:hidden">
+              {item.q}
+              <svg viewBox="0 0 16 16" class="h-4 w-4 shrink-0 text-[var(--content-ink-dim)] transition-transform group-open:rotate-45" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M8 3v10M3 8h10" stroke-linecap="round" />
+              </svg>
+            </summary>
+            <p class="max-w-2xl pb-5 text-[0.9375rem] leading-relaxed text-[var(--content-ink-dim)]">{item.a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </div>
+</section>

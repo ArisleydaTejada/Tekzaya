@@ -3,6 +3,9 @@ import {
   canGrantPrivileges,
   formatTicketNumber,
   inviteUserInput,
+  requesterWithPrivileges,
+  ROLE_OUTSIDE_SERVICE_AREA,
+  roleFitsArea,
   updateUserInput,
   type Actor,
   type AdminUser,
@@ -20,7 +23,9 @@ import { User } from "../../models/user.model";
 import { notify, supervisorsOf } from "../notifications/notifications.service";
 import { routeParam, type TicketDoc } from "../tickets/ticket.access";
 import { applyStatusChange, recordSystemEvent } from "../tickets/ticket.lifecycle";
-import { issueAccessLink } from "./accessLinks.service";
+import { assertSupervisorSlot, assertWithinLimit, checkLimitAlerts } from "../billing/guard";
+import { occupiesAdminSeat, occupiesAgentSeat } from "../billing/usage";
+import { issueAccessLink, sendAccessLinkMail } from "./accessLinks.service";
 
 const router = Router();
 
@@ -130,10 +135,22 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
   if (await User.exists({ email })) {
     throw new AppError(409, "email_taken", "Ya existe una cuenta con ese correo");
   }
-  const area = await Area.findById(input.areaId).select("name isActive").lean();
+  const area = await Area.findById(input.areaId).select("name isActive receivesTickets").lean();
   if (!area || area.isActive === false) {
     throw new AppError(422, "validation_error", "Esa área no existe o está desactivada");
   }
+  if (!roleFitsArea(input, area.receivesTickets !== false)) {
+    throw new AppError(422, "role_outside_service_area", ROLE_OUTSIDE_SERVICE_AREA);
+  }
+
+  // Los solicitantes son ilimitados; quien atiende ocupa un lugar del plan, y el
+  // supervisor, uno de los supervisores que admite el área.
+  const isAgent = occupiesAgentSeat({ role: input.role, isAreaSupervisor: input.isAreaSupervisor });
+  if (isAgent) await assertWithinLimit("agents");
+  // Los administradores no son técnicos: tienen su propio tope por plan.
+  const isAdmin = occupiesAdminSeat({ role: input.role });
+  if (isAdmin) await assertWithinLimit("admins");
+  if (input.isAreaSupervisor && input.role !== "requester") await assertSupervisorSlot(input.areaId);
 
   // Nace "invitada" y sin contraseña: la elige la persona al abrir el enlace, así
   // que el administrador nunca conoce la contraseña de nadie (spec §10.4).
@@ -148,14 +165,17 @@ router.post("/users", validateBody(inviteUserInput), async (req, res) => {
   });
 
   const link = await issueAccessLink(String(created._id), "invite");
+  await sendAccessLinkMail({ name: input.name, email }, link, "invite");
   const [user] = await listAdminUsers({ _id: created._id });
+  if (isAgent) await checkLimitAlerts("agents");
+  if (isAdmin) await checkLimitAlerts("admins");
 
   res.status(201).json({ user, link });
 });
 
 router.post("/users/:id/access-link", async (req, res) => {
   const id = routeParam(req.params["id"]);
-  const user = await User.findById(id).select("status role").lean();
+  const user = await User.findById(id).select("status role name email").lean();
   if (!user) throw new AppError(404, "not_found", "Esa persona no existe");
   assertMayGrant(res.locals.actor, {}, { role: user.role });
   if (user.status === "disabled") {
@@ -165,7 +185,9 @@ router.post("/users/:id/access-link", async (req, res) => {
   // Una cuenta que aún no entró recibe otra invitación; una activa, un enlace
   // para cambiar la contraseña.
   const purpose = user.status === "invited" ? "invite" : "reset";
-  res.json(await issueAccessLink(id, purpose));
+  const link = await issueAccessLink(id, purpose);
+  await sendAccessLinkMail({ name: user.name, email: user.email }, link, purpose);
+  res.json(link);
 });
 
 // ── Editar y desactivar ───────────────────────────────────────
@@ -233,6 +255,13 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
   if (!user) throw new AppError(404, "not_found", "Esa persona no existe");
 
   assertMayGrant(actor, input, { role: user.get("role") });
+  const occupiesSeat = () =>
+    occupiesAgentSeat({ role: user.get("role"), status: user.get("status"), isAreaSupervisor: user.get("isAreaSupervisor") });
+  const supervises = () => user.get("isAreaSupervisor") === true && user.get("status") !== "disabled";
+  const wasAgent = occupiesSeat();
+  const adminSeat = () => occupiesAdminSeat({ role: user.get("role"), status: user.get("status") });
+  const wasAdmin = adminSeat();
+  const supervisedArea = supervises() ? String(user.get("areaId")) : null;
 
   // Quedarse sin administrador deja el sistema sin quien lo administre, y no hay
   // forma de recuperarlo desde la propia aplicación.
@@ -268,9 +297,44 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
     user.set("areaId", input.areaId);
   }
 
+  const wasRequester = user.get("role") === "requester";
   for (const field of ["name", "role", "isAreaSupervisor", "hasGlobalReadAccess"] as const) {
     if (input[field] !== undefined) user.set(field, input[field]);
   }
+
+  if (user.get("role") === "requester") {
+    if (requesterWithPrivileges({ role: "requester", ...input })) {
+      throw new AppError(
+        422,
+        "validation_error",
+        "Un solicitante no puede ser supervisor ni tener lectura global",
+      );
+    }
+    // Pasar a solicitante con tickets asignados los dejaría sin nadie que los
+    // atienda: primero hay que reasignarlos (docs/DOCUMENTACION_TECNICA.md §13.2).
+    if (!wasRequester) {
+      const assigned = await Ticket.countDocuments({
+        assigneeIds: user._id,
+        status: { $in: [...ACTIVE_TICKET_STATUSES] },
+      });
+      if (assigned > 0) {
+        throw new AppError(
+          409,
+          "has_open_tickets",
+          `Tiene ${assigned} ${assigned === 1 ? "ticket activo asignado" : "tickets activos asignados"}: reasígnalos antes de hacerlo solicitante`,
+        );
+      }
+    }
+    user.set("isAreaSupervisor", false);
+    user.set("hasGlobalReadAccess", false);
+  }
+
+  const finalArea = await Area.findById(user.get("areaId")).select("receivesTickets").lean();
+  const fits = roleFitsArea(
+    { role: user.get("role"), hasGlobalReadAccess: user.get("hasGlobalReadAccess") },
+    finalArea?.receivesTickets !== false,
+  );
+  if (!fits) throw new AppError(422, "role_outside_service_area", ROLE_OUTSIDE_SERVICE_AREA);
 
   let released = 0;
   if (input.status && input.status !== user.get("status")) {
@@ -292,7 +356,21 @@ router.patch("/users/:id", validateBody(updateUserInput), async (req, res) => {
     }
   }
 
+  // Reactivar a alguien, sacarlo de solicitante o quitarle la supervisión le
+  // vuelve a dar un lugar de técnico.
+  const becomesAgent = !wasAgent && occupiesSeat();
+  if (becomesAgent) await assertWithinLimit("agents");
+  // Hacer administrador a alguien, o reactivar a uno, ocupa un lugar de administrador.
+  const becomesAdmin = !wasAdmin && adminSeat();
+  if (becomesAdmin) await assertWithinLimit("admins");
+  // Pasar a supervisar un área (o reactivar a quien la supervisaba) ocupa uno de sus lugares.
+  if (supervises() && supervisedArea !== String(user.get("areaId"))) {
+    await assertSupervisorSlot(user.get("areaId") as Types.ObjectId, user._id);
+  }
+
   await user.save();
+  if (becomesAgent) await checkLimitAlerts("agents");
+  if (becomesAdmin) await checkLimitAlerts("admins");
   const [updated] = await listAdminUsers({ _id: user._id });
   res.json({ user: updated, releasedTickets: released });
 });

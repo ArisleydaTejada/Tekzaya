@@ -1,5 +1,6 @@
 import { MESSAGE_TYPES } from "@tekzaya/shared";
 import { model, Schema } from "mongoose";
+import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 // Colección aparte para no hacer crecer el documento del ticket (spec §11).
 const messageSchema = new Schema(
@@ -21,6 +22,7 @@ const messageSchema = new Schema(
   { timestamps: true },
 );
 
-messageSchema.index({ ticketId: 1, createdAt: 1 });
+messageSchema.index({ tenantId: 1, ticketId: 1, createdAt: 1 });
 
+messageSchema.plugin(tenantPlugin);
 export const Message = model("Message", messageSchema, "messages");

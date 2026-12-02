@@ -1,0 +1,25 @@
+---
+import type { ThemedShot } from "../lib/shots";
+import ThemedPicture from "./ThemedPicture.astro";
+
+interface Props {
+  shot: ThemedShot;
+  alt: string;
+  /** Lo que ocupa en pantalla, para que el navegador baje la versión justa. */
+  sizes?: string;
+  /** La portada se pide de inmediato; el resto, al acercarse. */
+  eager?: boolean;
+  class?: string;
+}
+
+const { shot, alt, sizes = "(min-width: 1024px) 640px, 100vw", eager = false, class: className = "" } = Astro.props;
+---
+
+<!--
+  Captura real de la app (datos de demostración) montada en la plancha del login,
+  en el tema que se está viendo. AVIF y WebP con su ancho y alto, para que no
+  salte el contenido al cargar.
+-->
+<figure class={`overflow-hidden rounded-2xl bg-panel p-1.5 shadow-[0_24px_60px_-28px_rgba(34,31,44,0.7)] ring-1 ring-black/10 ${className}`}>
+  <ThemedPicture shot={shot} alt={alt} sizes={sizes} widths={[480, 800, 1200, 1600]} eager={eager} class="h-auto w-full rounded-xl" />
+</figure>

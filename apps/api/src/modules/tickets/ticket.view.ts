@@ -1,4 +1,5 @@
 import {
+  holidayKeys,
   canAnswerCsat,
   canCancel,
   canChangeCategory,
@@ -30,6 +31,7 @@ import { Area } from "../../models/area.model";
 import { Attachment as AttachmentModel } from "../../models/support.models";
 import { Ticket } from "../../models/ticket.model";
 import { User } from "../../models/user.model";
+import { maintenanceOfTicket } from "../assets/asset.ticket";
 import { getSettings } from "../settings/settings.service";
 import { refOf, type LeanTicket } from "./ticket.access";
 
@@ -40,6 +42,8 @@ const FINAL: readonly TicketStatus[] = ["resolved", "closed", "cancelled", "merg
 export interface Hydration {
   users: Map<string, UserSummary>;
   areas: Map<string, { id: string; name: string; color: string }>;
+  /** Áreas cuyos supervisores no toman tickets (`supervisorsAttend: false`). */
+  supervisorsDontAttend: Set<string>;
   categories: Map<string, string>;
   /**
    * La jornada y el plazo de abandono, leídos una vez por página. Son ajustes
@@ -103,7 +107,7 @@ export async function hydrate(tickets: LeanTicket[]): Promise<Hydration> {
       .select("name avatarUrl areaId availability")
       .lean(),
     Area.find({ _id: { $in: [...areaIds] } })
-      .select("name color categories")
+      .select("name color categories supervisorsAttend")
       .lean(),
     getSettings(),
   ]);
@@ -111,12 +115,14 @@ export async function hydrate(tickets: LeanTicket[]): Promise<Hydration> {
   const hydration: Hydration = {
     users: new Map(),
     areas: new Map(),
+    supervisorsDontAttend: new Set(),
     categories: new Map(),
-    calendar: { hours: settings.businessHours, holidays: settings.holidays },
+    calendar: { hours: settings.businessHours, holidays: holidayKeys(settings.holidays) },
     onHoldAutoCloseDays: settings.onHoldAutoCloseDays,
   };
   for (const user of users) hydration.users.set(String(user._id), summaryOf(user));
   for (const area of areas) {
+    if (area.supervisorsAttend === false) hydration.supervisorsDontAttend.add(String(area._id));
     hydration.areas.set(String(area._id), {
       id: String(area._id),
       name: area.name ?? "Área",
@@ -242,8 +248,15 @@ export function toListItem(ticket: LeanTicket, h: Hydration, actor?: Actor): Tic
   };
 }
 
-function permissionsOf(actor: Actor, ticket: LeanTicket): TicketDetail["permissions"] {
+function permissionsOf(
+  actor: Actor,
+  ticket: LeanTicket,
+  h: Hydration,
+): Omit<TicketDetail["permissions"], "linkAsset" | "createWorkOrder"> {
   const ref = refOf(ticket);
+  const supervisorsAttend = !h.supervisorsDontAttend.has(ref.areaId);
+  // Resuelto o cerrado, el trabajo del área terminó: ya no se reparte ni se mueve de área.
+  const live = !FINAL.includes(ref.status);
   return {
     viewInternalNotes: canReadInternalNotes(actor, ref),
     replyPublicly: canReplyPublicly(actor, ref),
@@ -251,15 +264,15 @@ function permissionsOf(actor: Actor, ticket: LeanTicket): TicketDetail["permissi
     changeStatus: canChangeStatus(actor, ref),
     changeCategory: canChangeCategory(actor, ref),
     changePriority: canChangePriority(actor, ref),
-    manageAssignees: canManageAssignees(actor, ref),
-    selfAssign: canSelfAssign(actor, ref),
+    manageAssignees: live && canManageAssignees(actor, ref),
+    selfAssign: live && canSelfAssign(actor, ref, { supervisorsAttend }),
     cancel: canCancel(actor, ref),
-    transfer: canTransfer(actor, ref),
+    transfer: live && canTransfer(actor, ref),
     // Fusionar exige dos tickets; aquí solo se sabe del principal, así que se
     // comprueba contra sí mismo: quien no pase este filtro no pasará ninguno.
     merge: canMerge(actor, ref, ref) && !FINAL.includes(ref.status),
     unmerge: canUnmerge(actor, ref),
-    requestJoin: canRequestJoin(actor, ref),
+    requestJoin: live && canRequestJoin(actor, ref),
     // Una sola respuesta por ticket: con la encuesta ya contestada, el banner no
     // vuelve a ofrecerse aunque el ticket siga resuelto (spec §7.6).
     answerCsat: canAnswerCsat(actor, ref) && !ticket["csat"]?.rating,
@@ -273,7 +286,9 @@ export async function toDetail(
 ): Promise<TicketDetail> {
   const base = toListItem(ticket, h, actor);
   const sla = ticket["sla"] ?? {};
-  const permissions = permissionsOf(actor, ticket);
+  // El equipo afectado y sus OT (plan A2) traen sus propios dos permisos.
+  const { linkAsset, createWorkOrder, ...maintenance } = await maintenanceOfTicket(ticket, actor);
+  const permissions = { ...permissionsOf(actor, ticket, h), linkAsset, createWorkOrder };
 
   // Los tickets enlazados se resuelven aquí y no en el listado: solo el detalle
   // muestra "fusionado con TK-…".
@@ -385,6 +400,7 @@ export async function toDetail(
         at: entry.at.toISOString(),
         ...(entry.byId ? { by: userOf(h, entry.byId) } : {}),
       })),
+    ...maintenance,
     permissions,
   };
 }

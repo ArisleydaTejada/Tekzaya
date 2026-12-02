@@ -18,6 +18,7 @@ import type { LeanTicket, TicketDoc } from "../tickets/ticket.access";
 import { recomputeSlaForPriority } from "../tickets/ticket.lifecycle";
 import { allowCall, cacheKey, remember } from "./ai.cache";
 import { aiProvider } from "./ai.provider";
+import { aiQuota } from "../billing/usage";
 
 /** Mínimo de texto para que preguntar valga la pena (spec §6.2, IA-1). */
 const MIN_TEXT_LENGTH = 20;
@@ -25,8 +26,15 @@ const MIN_TEXT_LENGTH = 20;
 const SUGGESTION_TTL_MS = 5 * 60_000;
 
 export async function aiStatus(): Promise<AiStatus> {
-  const settings = await getSettings();
-  return { configured: aiProvider().configured, enabled: settings.aiEnabled };
+  const [settings, quota] = await Promise.all([getSettings(), aiQuota()]);
+  // Un plan sin IA o un cupo agotado se ven como "sin IA": la interfaz no
+  // ofrece lo que la API va a contestar con `null` (plan SaaS §4.2).
+  const withinQuota = quota.limit === null || quota.used < quota.limit;
+  // El plan va primero: a la empresa le importa que su plan no trae IA, no si la
+  // plataforma tiene clave.
+  const unavailableReason =
+    quota.limit === 0 ? "not_in_plan" : !aiProvider().configured ? "no_key" : !withinQuota ? "quota_exhausted" : null;
+  return { configured: unavailableReason === null, enabled: settings.aiEnabled, quota, unavailableReason };
 }
 
 /** ¿Está esta función encendida y hay con qué llamarla? */
@@ -51,7 +59,8 @@ export async function suggestArea(input: SuggestAreaInput): Promise<AreaSuggesti
   if (text.length < MIN_TEXT_LENGTH) return null;
   if (!(await usable("suggestArea"))) return null;
 
-  const areas = await Area.find({ isActive: { $ne: false } })
+  // Solo las áreas que atienden tickets: las demás no son un destino posible.
+  const areas = await Area.find({ isActive: { $ne: false }, receivesTickets: { $ne: false } })
     .select("name description categories")
     .lean();
   if (areas.length === 0) return null;

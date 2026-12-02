@@ -2,10 +2,19 @@ import type { TicketStatus } from "@tekzaya/shared";
 import mongoose from "mongoose";
 import { env } from "../config/env";
 import { Counter, SEED_CLOCK_ID } from "../models/counter.model";
+import {
+  Asset,
+  AssetEvent,
+  MaintenancePlan,
+  SparePart,
+  StockMovement,
+  WorkOrder,
+} from "../models/maintenance.models";
 import { Message } from "../models/message.model";
 import { AvailabilityLog, Notification, Settings } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
+import { runAsPlatform } from "../tenancy/context";
 
 /**
  * Pone al día los datos de demostración sin volver a sembrar.
@@ -62,11 +71,40 @@ async function shiftCollection(
   return operations.length;
 }
 
+/** Suma días a una fecha de calendario "YYYY-MM-DD" sin pasar por zonas horarias. */
+function shiftDayKey(key: string, days: number): string {
+  const [year, month, day] = key.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * El módulo 2 guarda algunas fechas como días de calendario (compra, garantía,
+ * fecha programada de un preventivo). Se adelantan los días enteros transcurridos
+ * para que una garantía "por vencer" siga por vencer y el plan vencido de la demo
+ * siga vencido por los mismos días.
+ */
+async function shiftDayKeys(
+  collection: mongoose.Collection,
+  fields: string[],
+  days: number,
+): Promise<void> {
+  if (days === 0) return;
+  const docs = await collection.find({}).toArray();
+  const operations = docs.flatMap((doc) => {
+    const $set: Record<string, string> = {};
+    for (const field of fields) {
+      if (typeof doc[field] === "string") $set[field] = shiftDayKey(doc[field] as string, days);
+    }
+    return Object.keys($set).length ? [{ updateOne: { filter: { _id: doc._id }, update: { $set } } }] : [];
+  });
+  if (operations.length) await collection.bulkWrite(operations);
+}
+
 async function main(): Promise<void> {
   console.log(`Conectando a ${env.MONGODB_URI}`);
   await mongoose.connect(env.MONGODB_URI);
 
-  const clock = await Counter.findById(SEED_CLOCK_ID).lean();
+  const clock = await Counter.collection.findOne({ _id: SEED_CLOCK_ID as never });
   // Bases sembradas antes de existir el reloj: los ajustes se crean junto con la semilla.
   const settings = clock ? null : await Settings.findOne().lean();
   const seededAt = clock ? new Date(clock.seq) : (settings?.["createdAt"] as Date | undefined);
@@ -80,6 +118,18 @@ async function main(): Promise<void> {
   const messages = await shiftCollection(Message.collection, delta, ["createdAt", "updatedAt"]);
   const logs = await shiftCollection(AvailabilityLog.collection, delta, ["from", "to"]);
   await shiftCollection(User.collection, delta, ["availability"]);
+
+  // Módulo 2: los instantes, igual que los tickets; los días de calendario, aparte.
+  const wholeDays = Math.round(delta / 86_400_000);
+  const assets = await shiftCollection(Asset.collection, delta, "all");
+  await shiftCollection(AssetEvent.collection, delta, ["at"]);
+  const workOrders = await shiftCollection(WorkOrder.collection, delta, "all");
+  await shiftCollection(MaintenancePlan.collection, delta, "all");
+  await shiftCollection(SparePart.collection, delta, ["createdAt", "updatedAt", "lowStockNotifiedAt"]);
+  await shiftCollection(StockMovement.collection, delta, ["at"]);
+  await shiftDayKeys(Asset.collection, ["purchaseDate", "warrantyUntil"], wholeDays);
+  await shiftDayKeys(WorkOrder.collection, ["scheduledFor"], wholeDays);
+  await shiftDayKeys(MaintenancePlan.collection, ["startsOn", "nextDueAt"], wholeDays);
 
   // Los avisos de SLA describen el estado viejo. Se borran y se reinician las
   // marcas para que el job de SLA avise de nuevo según el estado actual.
@@ -118,7 +168,7 @@ async function main(): Promise<void> {
     },
   ]);
 
-  await Counter.updateOne({ _id: SEED_CLOCK_ID }, { seq: now.getTime() }, { upsert: true });
+  await Counter.collection.updateOne({ _id: SEED_CLOCK_ID as never }, { $set: { seq: now.getTime() } }, { upsert: true });
 
   const overdue = await Ticket.countDocuments({
     status: { $in: LIVE_STATUSES },
@@ -127,13 +177,15 @@ async function main(): Promise<void> {
   const live = await Ticket.countDocuments({ status: { $in: LIVE_STATUSES } });
 
   console.log(`  ${tickets} tickets · ${messages} mensajes · ${logs} ausencias actualizados`);
+  console.log(`  ${assets} activos · ${workOrders} órdenes de trabajo actualizados`);
   console.log(`  ${deletedCount} avisos de SLA antiguos borrados`);
   console.log(`  Tickets vivos vencidos: ${overdue} de ${live}`);
 
   await mongoose.disconnect();
 }
 
-main().catch((error: unknown) => {
+// Adelanta las fechas de todas las empresas a la vez: se sembraron juntas.
+runAsPlatform(main).catch((error: unknown) => {
   console.error("No se pudieron actualizar las fechas:", error);
   process.exit(1);
 });

@@ -12,6 +12,8 @@ export const NOTIFICATION_TYPES = [
   "ticket_assigned",
   "ticket_unassigned",
   "ticket_reply",
+  "ticket_assignee_reply",
+  "ticket_internal_note",
   "ticket_status_changed",
   "ticket_on_hold",
   "ticket_resolved",
@@ -25,6 +27,19 @@ export const NOTIFICATION_TYPES = [
   "incident_detected",
   "join_request",
   "assignee_away",
+  // Módulo 2: mantenimiento de activos.
+  "work_order_assigned",
+  "preventive_due",
+  "preventive_overdue",
+  "low_stock",
+  "warranty_expiring",
+  "repeated_failures",
+  // Página pública: alguien pidió una demo.
+  "demo_request",
+  // Plan SaaS F2: la empresa se acerca al límite de su plan o lo alcanzó.
+  "plan_limit",
+  // Plan SaaS F4: cobros, impagos, fin de la prueba y bajas.
+  "billing",
 ] as const;
 
 export const notificationType = z.enum(NOTIFICATION_TYPES);
@@ -37,6 +52,8 @@ export const NOTIFICATION_TONE: Record<NotificationType, "red" | "amber" | "acce
   ticket_assigned: "accent",
   ticket_unassigned: "amber",
   ticket_reply: "accent",
+  ticket_assignee_reply: "accent",
+  ticket_internal_note: "accent",
   ticket_status_changed: "accent",
   ticket_on_hold: "amber",
   ticket_resolved: "accent",
@@ -50,6 +67,15 @@ export const NOTIFICATION_TONE: Record<NotificationType, "red" | "amber" | "acce
   incident_detected: "amber",
   join_request: "accent",
   assignee_away: "amber",
+  work_order_assigned: "accent",
+  preventive_due: "accent",
+  preventive_overdue: "red",
+  low_stock: "amber",
+  warranty_expiring: "amber",
+  repeated_failures: "red",
+  demo_request: "accent",
+  plan_limit: "amber",
+  billing: "amber",
 };
 
 export const notificationView = z.object({
@@ -60,6 +86,15 @@ export const notificationView = z.object({
   ticketId: objectId.optional(),
   /** Número legible, resuelto al leer: la campana enlaza a `/tickets/TK-000123`. */
   ticketNumber: z.number().int().positive().optional(),
+  /** Avisos del módulo 2 que enlazan a una orden de trabajo (`/ordenes/OT-0012`). */
+  workOrderId: objectId.optional(),
+  workOrderNumber: z.number().int().positive().optional(),
+  /** El aviso de stock bajo lleva al repuesto (`/repuestos/REP-0003`). */
+  sparePartId: objectId.optional(),
+  sparePartNumber: z.number().int().positive().optional(),
+  /** Garantía por vencer y fallas repetidas llevan al equipo (`/activos/ACT-0012`). */
+  assetId: objectId.optional(),
+  assetNumber: z.number().int().positive().optional(),
   readAt: isoDateTime.optional(),
   createdAt: isoDateTime,
 });

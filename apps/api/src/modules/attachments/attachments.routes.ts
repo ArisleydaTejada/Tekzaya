@@ -1,13 +1,18 @@
+import { AsyncResource } from "node:async_hooks";
 import { createReadStream } from "node:fs";
-import { canViewTicket, MAX_ATTACHMENT_BYTES } from "@tekzaya/shared";
+import { canViewAsset, canViewSpareParts, canViewTicket, canViewWorkOrder, MAX_ATTACHMENT_BYTES } from "@tekzaya/shared";
 import { Router } from "express";
 import multer from "multer";
 import { Types } from "mongoose";
 import { AppError } from "../../middleware/errors";
+import { Asset, SparePart, WorkOrder } from "../../models/maintenance.models";
 import { Attachment } from "../../models/support.models";
 import { Ticket } from "../../models/ticket.model";
+import { assetRefOf } from "../assets/asset.access";
+import { workOrderRefOf } from "../workOrders/workOrder.access";
 import { refOf, routeParam, type LeanTicket } from "../tickets/ticket.access";
 import { pathOf, storeUpload } from "./attachments.service";
+import { assertWithinLimit, checkLimitAlerts } from "../billing/guard";
 
 const router = Router();
 
@@ -19,7 +24,9 @@ const upload = multer({
 });
 
 router.post("/attachments", (req, res, next) => {
-  upload.single("file")(req, res, (error: unknown) => {
+  // multer termina en un evento del stream, fuera del contexto de la petición:
+  // `AsyncResource.bind` devuelve el callback a la empresa que lo pidió.
+  upload.single("file")(req, res, AsyncResource.bind((error: unknown) => {
     if (error instanceof multer.MulterError) {
       const message =
         error.code === "LIMIT_FILE_SIZE"
@@ -39,10 +46,15 @@ router.post("/attachments", (req, res, next) => {
       return;
     }
 
-    void storeUpload(file.buffer, file.originalname, res.locals.actor.id)
-      .then((stored) => res.status(201).json(stored))
+    // El espacio de adjuntos es un límite del plan (plan SaaS §4.2).
+    void assertWithinLimit("storage", file.size)
+      .then(() => storeUpload(file.buffer, file.originalname, res.locals.actor.id))
+      .then(async (stored) => {
+        await checkLimitAlerts("storage");
+        res.status(201).json(stored);
+      })
       .catch(next);
-  });
+  }));
 });
 
 /**
@@ -62,6 +74,24 @@ router.get("/attachments/:id", async (req, res) => {
       .select("areaId requesterId createdById assigneeIds status")
       .lean();
     if (!ticket || !canViewTicket(actor, refOf(ticket as LeanTicket))) {
+      throw new AppError(404, "not_found", "Ese archivo no existe");
+    }
+  } else if (file.assetId) {
+    // La foto de un equipo la ve quien puede ver el equipo, nada más.
+    const asset = await Asset.findById(file.assetId).select("areaId usedByAreaId custodianId").lean();
+    if (!asset || !canViewAsset(actor, assetRefOf(asset))) {
+      throw new AppError(404, "not_found", "Ese archivo no existe");
+    }
+  } else if (file.workOrderId) {
+    // La factura de un costo externo es información del área, como el costo.
+    const order = await WorkOrder.findById(file.workOrderId).select("areaId assigneeIds").lean();
+    if (!order || !canViewWorkOrder(actor, workOrderRefOf(order))) {
+      throw new AppError(404, "not_found", "Ese archivo no existe");
+    }
+  } else if (file.sparePartId) {
+    // La foto de un repuesto la ve quien ve ese almacén.
+    const part = await SparePart.findById(file.sparePartId).select("areaId").lean();
+    if (!part || !canViewSpareParts(actor, String(part.areaId))) {
       throw new AppError(404, "not_found", "Ese archivo no existe");
     }
   } else if (String(file.uploaderId) !== actor.id) {

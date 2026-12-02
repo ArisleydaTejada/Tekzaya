@@ -20,13 +20,42 @@ const envSchema = z.object({
   // Solo es el valor inicial; una vez sembrados los ajustes, manda la base de datos.
   COMPANY_TIMEZONE: z.string().refine(isValidTimeZone, "Zona horaria desconocida").default("America/La_Paz"),
 
+  // Multiempresa (plan SaaS §2.2). En producción la empresa sale del subdominio
+  // de ROOT_DOMAIN (`acme.tekzaya.com`). En desarrollo y pruebas, `localhost` no
+  // tiene subdominios: vale `acme.localhost`, la cabecera `X-Tenant` o, si no
+  // llega ninguna, DEV_TENANT.
+  ROOT_DOMAIN: z.string().optional(),
+  DEV_TENANT: z.string().default("demo"),
+
   // Adjuntos: directorio en disco FUERA de lo que sirve el servidor web. Los
   // archivos solo salen por el endpoint protegido GET /attachments/:id (spec §10.4).
   UPLOAD_DIR: z.string().default("uploads"),
 
+  // Correo transaccional (plan SaaS §6). En desarrollo, Mailpit
+  // (https://mailpit.axllent.org): bandeja web en http://localhost:8025. En las
+  // pruebas no se envía nada: los correos quedan en memoria.
+  SMTP_URL: z.string().default("smtp://localhost:1025"),
+  MAIL_FROM: z.string().default("Tekzaya <no-responder@tekzaya.local>"),
+
+  // Cobro (plan SaaS §7). Es un proyecto académico: la única pasarela es la
+  // simulada y no se mueve dinero. Los controles de demostración (adelantar el
+  // reloj de facturación, forzar un pago fallido…) se ven fuera de producción;
+  // BILLING_DEMO_CONTROLS=true los enciende también en la presentación.
+  BILLING_MODE: z.literal("simulated").default("simulated"),
+  BILLING_DEMO_CONTROLS: z
+    .enum(["true", "false"])
+    .transform((value) => value === "true")
+    .optional(),
+
   // Se usan a partir de F2 y F5; opcionales para que la API arranque sin ellas.
   JWT_SECRET: z.string().min(32).optional(),
   JWT_REFRESH_SECRET: z.string().min(32).optional(),
+  // Consola de plataforma (plan SaaS F5): otro secreto, para que un token de una
+  // empresa nunca sirva en /platform aunque alguien lo copie a la otra cookie.
+  PLATFORM_JWT_SECRET: z.string().min(32).optional(),
+  CONSOLE_ORIGIN: z.string().default("http://localhost:5175"),
+  // La landing (Astro) llama sin sesión a /public: precios, subdominio libre y registro.
+  LANDING_ORIGIN: z.string().default("http://localhost:4321"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   ALLOWED_GOOGLE_DOMAIN: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
@@ -74,6 +103,7 @@ function resolveSecret(value: string | undefined, name: string): string {
 export const secrets = {
   access: resolveSecret(env.JWT_SECRET, "JWT_SECRET"),
   refresh: resolveSecret(env.JWT_REFRESH_SECRET, "JWT_REFRESH_SECRET"),
+  platform: resolveSecret(env.PLATFORM_JWT_SECRET, "PLATFORM_JWT_SECRET"),
 };
 
 export const isGoogleConfigured = Boolean(env.GOOGLE_CLIENT_ID);
@@ -88,3 +118,14 @@ export const isAiConfigured = Boolean(env.GEMINI_API_KEY);
 export const uploadDir = path.isAbsolute(env.UPLOAD_DIR)
   ? env.UPLOAD_DIR
   : path.join(repoRoot, env.UPLOAD_DIR);
+
+/**
+ * La dirección web de una empresa (plan SaaS §2.2): `https://acme.tekzaya.com` en
+ * producción y, en desarrollo, el subdominio de `localhost` sobre WEB_ORIGIN
+ * (`http://acme.localhost:5173`), que los navegadores resuelven solos.
+ */
+export function tenantWebUrl(slug: string): string {
+  const origin = new URL(env.WEB_ORIGIN);
+  const host = env.ROOT_DOMAIN && isProduction ? env.ROOT_DOMAIN : origin.hostname;
+  return `${origin.protocol}//${slug}.${host}${origin.port ? `:${origin.port}` : ""}`;
+}

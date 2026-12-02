@@ -39,13 +39,11 @@ Una sola empresa (instancia única), en español, web responsiva con escritorio 
 
 ## Brand Commitments
 
-Solo el nombre **Tekzaya** es fijo. La paleta índigo-violeta del spec (`#4F46E5` / `#7C3AED`) y el logotipo tipográfico "T" son un **punto de partida**, no compromisos vinculantes. El logo definitivo está pendiente. Las capturas de `ideas_diseno/` son **inspiración de estructura y funcionalidad, no un calco**.
+Solo el nombre **Tekzaya** es fijo. La paleta índigo-violeta del spec (`#4F46E5` / `#7C3AED`) y el logotipo tipográfico "T" son un **punto de partida**, no compromisos vinculantes. El logo definitivo está pendiente.
 
 ## Evidence on Hand
 
 - `Tekzaya_Especificacion.md` (v1.4): especificación detallada de Fase 1.
-- `tekzaya.md`: documento original del proyecto.
-- `ideas_diseno/`: capturas de referencia (dashboard, lista y grupos de tickets, conversación, crear ticket, barra de menú, reportes).
 - No hay usuarios reales, clientes, testimonios, métricas de uso ni logo. No fabricar ninguno; los datos de demostración deben presentarse como datos semilla.
 
 ## Product Principles

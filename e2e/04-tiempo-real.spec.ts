@@ -9,8 +9,8 @@ import { storageStateOf } from "./accounts";
  */
 
 async function tileValue(tile: Locator): Promise<number> {
-  // El número es el único párrafo de la tarjeta; el pie ("8 sin asignar") va aparte.
-  const text = (await tile.locator("p").first().textContent()) ?? "";
+  // La cifra va marcada en la lectura; el pie ("8 sin asignar") va aparte.
+  const text = (await tile.locator("[data-readout-value]").textContent()) ?? "";
   const value = Number(text.trim());
   if (!Number.isInteger(value)) throw new Error(`La tarjeta no tiene número: «${text}»`);
   return value;
@@ -37,7 +37,7 @@ test("un ticket nuevo sube el tablero del supervisor y suena la campana, sin rec
   await employee
     .getByLabel("Descripción")
     .fill("Algunas teclas dejaron de funcionar después de derramar café sobre el teclado.");
-  await employee.getByLabel("Departamento de destino").selectOption({ label: "IT y Sistemas" });
+  await employee.getByLabel("Área de destino").selectOption({ label: "IT y Sistemas" });
   await employee.getByRole("button", { name: "Enviar solicitud" }).click();
   await expect(employee.getByRole("heading", { name: "¡Ticket creado!" })).toBeVisible();
 

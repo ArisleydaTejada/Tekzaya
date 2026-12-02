@@ -13,14 +13,13 @@ export interface DropdownItem {
 const MENU_WIDTH = 216;
 
 /**
- * Menú de acciones de una fila. Se pinta en un portal y con posición fija porque
- * vive dentro de tablas con desplazamiento horizontal, que recortarían un menú
- * colgado de la celda. Se cierra al elegir, al pulsar fuera, con Escape o al
- * desplazar la página, que es cuando su posición dejaría de corresponder al botón.
+ * En un portal y con posición fija: las tablas con scroll horizontal recortarían un menú en la celda.
+ * Por eso también se cierra al desplazar la página.
  */
-export function DropdownMenu({ label, items }: { label: string; items: DropdownItem[] }) {
+/** Con `text`, el disparador muestra la palabra junto al icono (p. ej. "Más" en una barra de botones). */
+export function DropdownMenu({ label, items, text }: { label: string; items: DropdownItem[]; text?: string }) {
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const [position, setPosition] = useState<{ top: number; left: number; below: boolean } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
 
@@ -33,33 +32,42 @@ export function DropdownMenu({ label, items }: { label: string; items: DropdownI
     setPosition({
       top: below ? rect.bottom + 4 : rect.top - 4 - height,
       left: Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)),
+      below,
     });
   }, [open, items.length]);
 
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
+
     const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node;
+      const target = event.target;
+
+      if (!(target instanceof Node)) return;
+
       if (!menu.current?.contains(target) && !trigger.current?.contains(target)) close();
     };
+
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         close();
         trigger.current?.focus();
       }
+
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const buttons = [...(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const index = buttons.findIndex((button) => button === document.activeElement);
         const step = event.key === "ArrowDown" ? 1 : -1;
         buttons[(index + step + buttons.length) % buttons.length]?.focus();
       }
     };
+
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
+
     return () => {
       document.removeEventListener("pointerdown", onPointer);
       document.removeEventListener("keydown", onKey);
@@ -79,14 +87,21 @@ export function DropdownMenu({ label, items }: { label: string; items: DropdownI
         ref={trigger}
         type="button"
         onClick={() => setOpen((current) => !current)}
-        aria-label={label}
+        aria-label={text ? undefined : label}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={`rounded-md p-1.5 text-[var(--content-ink-dim)] transition-colors hover:bg-[var(--content-bg)] hover:text-[var(--content-ink)] ${
-          open ? "bg-[var(--content-bg)] text-[var(--content-ink)]" : ""
-        }`}
+        className={
+          text
+            ? `flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] px-3 py-1.5 text-xs font-medium text-[var(--content-ink)] transition-colors hover:bg-[var(--content-bg)] ${
+                open ? "bg-[var(--content-bg)]" : ""
+              }`
+            : `rounded-md p-1.5 text-[var(--content-ink-dim)] transition-colors hover:bg-[var(--content-bg)] hover:text-[var(--content-ink)] ${
+                open ? "bg-[var(--content-bg)] text-[var(--content-ink)]" : ""
+              }`
+        }
       >
-        <MoreIcon className="h-4 w-4" />
+        <MoreIcon className={text ? "h-3.5 w-3.5" : "h-4 w-4"} />
+        {text}
       </button>
       {open &&
         createPortal(
@@ -99,8 +114,9 @@ export function DropdownMenu({ label, items }: { label: string; items: DropdownI
               top: position?.top ?? -9999,
               left: position?.left ?? -9999,
               width: MENU_WIDTH,
+              transformOrigin: position?.below === false ? "bottom right" : "top right",
             }}
-            className="z-50 rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] p-1 shadow-[var(--content-shadow)]"
+            className="pop-in z-50 rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] p-1 shadow-[var(--content-shadow)]"
           >
             {items.map((item) => (
               <button

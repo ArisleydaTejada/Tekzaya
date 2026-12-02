@@ -8,6 +8,7 @@ import {
   type BusinessCalendar,
   type MessageType,
   type Priority,
+  type Role,
   type SlaPolicy,
   type SlaState,
   type TicketStatus,
@@ -16,29 +17,56 @@ import bcrypt from "bcryptjs";
 import mongoose, { Types } from "mongoose";
 import { env } from "../config/env";
 import { Area } from "../models/area.model";
-import { Counter, SEED_CLOCK_ID } from "../models/counter.model";
+import { Counter, counterId, SEED_CLOCK_ID } from "../models/counter.model";
+import { clearMaintenanceData } from "../models/maintenance.models";
+import { Report } from "../models/report.model";
+import { Tenant } from "../models/tenant.model";
+import { runAsPlatform, runAsTenant } from "../tenancy/context";
+import { alignIndexes } from "../tenancy/indexes";
 import { Message } from "../models/message.model";
-import { AvailabilityLog, Notification, Settings, SETTINGS_ID } from "../models/support.models";
+import { Attachment, AvailabilityLog, Notification, Settings, settingsId } from "../models/support.models";
 import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
-import { AREAS, INCIDENT_TICKETS, TICKET_TEMPLATES, USERS } from "./catalog";
+import { AREAS, DEMO_OPERATOR, INCIDENT_TICKETS, TICKET_TEMPLATES, USERS } from "./catalog";
+import { printMaintenanceSummary, seedMaintenance } from "./maintenance";
+import { createRandom } from "./random";
+import type { PlanCode } from "@tekzaya/shared";
+import { Invoice, Subscription, SubscriptionEvent, UsageCounter } from "../models/billing.models";
+import { PlatformAudit, PlatformUser, TenantNote, TenantUsageDaily } from "../models/platform.models";
+import { runPlatformSnapshot } from "../platform/snapshot";
+import { assignPlan } from "../modules/billing/subscription.service";
+import { AGENT_FILTER } from "../modules/billing/usage";
+import { seedPlans } from "./plans";
 
 /** Contraseña común de los datos de demostración. Cambiar antes de cualquier uso real. */
 const DEMO_PASSWORD = "Tekzaya2026!";
-const TOTAL_TICKETS = 100;
-const DAYS_OF_HISTORY = 90;
-
-/** Generador con semilla fija: dos ejecuciones producen exactamente los mismos datos. */
-function createRandom(seed: number) {
-  let state = seed;
-  return function random(): number {
-    state |= 0;
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/**
+ * Una empresa por plan (plan SaaS §3.6), con los mismos nombres de áreas y
+ * personas. Entrar en una y no ver nada de las otras es la prueba a simple vista
+ * del aislamiento.
+ */
+interface Company {
+  slug: string;
+  name: string;
+  emailDomain: string;
+  totalTickets: number;
+  plan: PlanCode;
+  /** En su prueba gratis: es la única que ve los avisos y controles de la demostración. */
+  trial?: boolean;
+  /**
+   * Solo estas áreas, para que la empresa quepa en su plan. Las personas de las
+   * demás no se crean, salvo los solicitantes, que pasan a la primera.
+   */
+  areas?: string[];
 }
+const COMPANIES: Company[] = [
+  { slug: "demo", name: "Tekzaya Demo", emailDomain: "tekzaya.com", totalTickets: 100, plan: "enterprise" },
+  { slug: "riot", name: "Riot Games", emailDomain: "riot.com", totalTickets: 60, plan: "pro" },
+  // Dentro del Básico: 2 áreas, 4 técnicos, 1 administrador y un supervisor por área.
+  { slug: "epic", name: "Epic Games", emailDomain: "epicgames.com", totalTickets: 40, plan: "basic", areas: ["IT y Sistemas", "Mantenimiento"] },
+  { slug: "beta", name: "Beta Industrial", emailDomain: "beta.com", totalTickets: 40, plan: "basic", trial: true },
+];
+const DAYS_OF_HISTORY = 90;
 
 const random = createRandom(20260929);
 const now = new Date();
@@ -83,7 +111,7 @@ interface SeededUser {
   email: string;
   passwordHash: string;
   areaId: Types.ObjectId;
-  role: "employee" | "admin";
+  role: Role;
   isAreaSupervisor: boolean;
   hasGlobalReadAccess: boolean;
   status: "active";
@@ -124,30 +152,18 @@ function createdAtForState(
   return null;
 }
 
-async function main(): Promise<void> {
-  console.log(`Conectando a ${env.MONGODB_URI}`);
-  await mongoose.connect(env.MONGODB_URI);
-
-  console.log("Limpiando colecciones…");
-  await Promise.all([
-    Area.deleteMany({}),
-    User.deleteMany({}),
-    Ticket.deleteMany({}),
-    Message.deleteMany({}),
-    Notification.deleteMany({}),
-    AvailabilityLog.deleteMany({}),
-    Settings.deleteMany({}),
-    Counter.deleteMany({}),
-  ]);
+/** Todo lo de una empresa; corre dentro de su contexto. */
+async function seedCompany(company: Company): Promise<void> {
 
   // ── Ajustes ────────────────────────────────────────────────
   const businessHours = { ...DEFAULT_BUSINESS_HOURS, timezone: env.COMPANY_TIMEZONE };
-  await Settings.create({ ...DEFAULT_SETTINGS, _id: SETTINGS_ID, businessHours });
+  await Settings.create({ ...DEFAULT_SETTINGS, _id: settingsId(), businessHours });
   const calendar: BusinessCalendar = { hours: businessHours, holidays: [] };
   const policies = DEFAULT_SETTINGS.slaPolicies;
 
   // ── Áreas ──────────────────────────────────────────────────
-  const areas: SeededArea[] = AREAS.map((area) => ({
+  const kept = company.areas;
+  const areas: SeededArea[] = AREAS.filter((area) => !kept || kept.includes(area.name)).map((area) => ({
     _id: new Types.ObjectId(),
     name: area.name,
     description: area.description,
@@ -164,13 +180,18 @@ async function main(): Promise<void> {
 
   // ── Usuarios ───────────────────────────────────────────────
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
-  const users: SeededUser[] = USERS.map((seedUser) => {
+  const seedUsers = kept
+    ? USERS.flatMap((user) =>
+        kept.includes(user.areaName) ? [user] : user.role === "requester" ? [{ ...user, areaName: kept[0]! }] : [],
+      )
+    : USERS;
+  const users: SeededUser[] = seedUsers.map((seedUser) => {
     const area = areaByName.get(seedUser.areaName)!;
     const away = seedUser.away;
     return {
       _id: new Types.ObjectId(),
       name: seedUser.name,
-      email: seedUser.email,
+      email: seedUser.email.replace("@tekzaya.com", `@${company.emailDomain}`),
       passwordHash,
       areaId: area._id,
       role: seedUser.role,
@@ -189,8 +210,9 @@ async function main(): Promise<void> {
   });
   await User.insertMany(users);
 
+  // Quien atiende cada área; los solicitantes piden pero no reciben tickets.
   const membersByArea = new Map<string, SeededUser[]>();
-  for (const user of users) {
+  for (const user of users.filter((item) => item.role !== "requester")) {
     const key = String(user.areaId);
     membersByArea.set(key, [...(membersByArea.get(key) ?? []), user]);
   }
@@ -226,6 +248,8 @@ async function main(): Promise<void> {
   ]);
 
   // ── Tickets ────────────────────────────────────────────────
+  // Solo de las áreas que tiene la empresa.
+  const templates = TICKET_TEMPLATES.filter((template) => areaByName.has(template.areaName));
   const built: BuiltTicket[] = [];
   let sequence = 0;
 
@@ -237,7 +261,7 @@ async function main(): Promise<void> {
     titleOverride?: string;
     incidentGroup?: string;
   }): BuiltTicket {
-    const template = options.template ?? pick(TICKET_TEMPLATES);
+    const template = options.template ?? pick(templates);
     const area = areaByName.get(template.areaName)!;
     const areaMembers = membersByArea.get(String(area._id)) ?? [];
     const priority = options.priority ?? template.priority;
@@ -263,12 +287,20 @@ async function main(): Promise<void> {
       }
     }
 
+    // Nada ocurre después de ahora: un ticket reciente que responde tarde todavía
+    // no ha respondido "tarde", así que la fecha se corta a un minuto atrás (sin
+    // bajar de `notBefore`, para no desordenar la historia). El azar ya se tiró:
+    // cortar no cambia el resto de la semilla.
+    const latest = now.getTime() - 60_000;
+    const past = (ms: number, notBefore: Date = createdAt) =>
+      new Date(Math.max(notBefore.getTime(), Math.min(ms, latest)));
+
     const hasResponse = status !== "open" && status !== "assigned";
     // Un 15 % incumple el plazo de respuesta: la demo necesita rojos reales.
     const respondsLate = random() < 0.15;
     const firstResponseAt =
       hasResponse && assignees.length
-        ? new Date(
+        ? past(
             respondsLate
               ? response.dueAt.getTime() + randomInt(20, 180) * 60_000
               : createdAt.getTime() +
@@ -280,31 +312,39 @@ async function main(): Promise<void> {
     const resolvesLate = random() < 0.12;
     const resolvedAt =
       isResolved && firstResponseAt
-        ? new Date(
+        ? past(
             resolvesLate
               ? resolution.dueAt.getTime() + randomInt(60, 600) * 60_000
               : firstResponseAt.getTime() + randomInt(30, 400) * 60_000,
+            firstResponseAt,
           )
         : undefined;
 
     const closedAt =
-      status === "closed" && resolvedAt ? new Date(resolvedAt.getTime() + 86_400_000) : undefined;
+      status === "closed" && resolvedAt ? past(resolvedAt.getTime() + 86_400_000, resolvedAt) : undefined;
 
     const id = new Types.ObjectId();
     sequence += 1;
 
     const statusHistory: { status: TicketStatus; at: Date }[] = [{ status: "open", at: createdAt }];
     if (assignees.length) {
-      statusHistory.push({ status: "assigned", at: new Date(createdAt.getTime() + 600_000) });
+      // Se asigna a los diez minutos, o antes si la respuesta llegó antes.
+      const assignedAt = Math.min(createdAt.getTime() + 600_000, firstResponseAt?.getTime() ?? Infinity);
+      statusHistory.push({ status: "assigned", at: past(assignedAt) });
     }
     if (firstResponseAt) statusHistory.push({ status: "in_progress", at: firstResponseAt });
     if (resolvedAt) statusHistory.push({ status: "resolved", at: resolvedAt });
     if (closedAt) statusHistory.push({ status: "closed", at: closedAt });
+    // Los estados finales van después de lo último que pasó, no desde la creación.
+    const lastAt = () => statusHistory.at(-1)!.at;
     if (status === "cancelled") {
-      statusHistory.push({ status: "cancelled", at: new Date(createdAt.getTime() + 3_600_000) });
+      const cancelledAt = Math.max(createdAt.getTime() + 3_600_000, lastAt().getTime() + 1_800_000);
+      statusHistory.push({ status: "cancelled", at: past(cancelledAt, lastAt()) });
     }
     if (status === "reopened") {
-      statusHistory.push({ status: "reopened", at: resolvedAt ?? createdAt });
+      // Se dio por resuelto y quien pidió lo reabrió: por eso `reopenCount` es 1.
+      statusHistory.push({ status: "resolved", at: past(lastAt().getTime() + 2 * 3_600_000, lastAt()) });
+      statusHistory.push({ status: "reopened", at: past(lastAt().getTime() + 3 * 3_600_000, lastAt()) });
     }
 
     // ── Conversación ────────────────────────────────────────
@@ -331,7 +371,7 @@ async function main(): Promise<void> {
       });
     }
     if (template.internalNotes?.[0] && owner && random() < 0.6) {
-      const at = new Date((firstResponseAt ?? createdAt).getTime() + 900_000);
+      const at = past((firstResponseAt ?? createdAt).getTime() + 900_000, firstResponseAt);
       messages.push({
         ticketId: id,
         authorId: owner._id,
@@ -396,7 +436,8 @@ async function main(): Promise<void> {
         resolvedAt,
         resolvedByIds: resolvedAt ? assignees.map((a) => a._id) : [],
         closedAt,
-        onHoldSince: status === "on_hold" ? new Date(now.getTime() - 6 * 3_600_000) : undefined,
+        onHoldSince:
+          status === "on_hold" ? past(now.getTime() - 6 * 3_600_000, firstResponseAt ?? createdAt) : undefined,
         pausedMs: 0,
         responseBreached: firstResponseAt ? firstResponseAt > response.dueAt : false,
         resolutionBreached: resolvedAt ? resolvedAt > resolution.dueAt : false,
@@ -405,7 +446,7 @@ async function main(): Promise<void> {
         ? {
             csat: {
               rating: Number(pickWeighted({ "5": 45, "4": 30, "3": 15, "2": 7, "1": 3 })),
-              answeredAt: new Date(closedAt.getTime() + 3_600_000),
+              answeredAt: past(closedAt.getTime() + 3_600_000, closedAt),
             },
           }
         : {}),
@@ -441,7 +482,7 @@ async function main(): Promise<void> {
     cancelled: [10 * 24, DAYS_OF_HISTORY * 24],
   };
 
-  for (let i = 0; i < TOTAL_TICKETS - 12; i++) {
+  for (let i = 0; i < company.totalTickets - 12; i++) {
     const status = pickWeighted<TicketStatus>({
       closed: 40,
       resolved: 22,
@@ -452,7 +493,7 @@ async function main(): Promise<void> {
       on_hold: 5,
       reopened: 3,
     });
-    const template = pick(TICKET_TEMPLATES);
+    const template = pick(templates);
     const policy = policies[template.priority];
 
     let createdAt: Date;
@@ -538,9 +579,7 @@ async function main(): Promise<void> {
 
   await Ticket.insertMany(built.map((ticket) => ticket.doc));
   await Message.insertMany(built.flatMap((ticket) => ticket.messages));
-  await Counter.create({ _id: "ticket", seq: sequence });
-  // Referencia para `npm run seed:refresh`, que adelanta las fechas días después.
-  await Counter.create({ _id: SEED_CLOCK_ID, seq: now.getTime() });
+  await Counter.create({ _id: counterId("ticket"), seq: sequence });
 
   // ── Resumen ────────────────────────────────────────────────
   const byStatus = await Ticket.aggregate<{ _id: string; count: number }>([
@@ -548,7 +587,7 @@ async function main(): Promise<void> {
     { $sort: { count: -1 } },
   ]);
 
-  console.log("\nDatos semilla creados:");
+  console.log(`\n${company.name} (${company.slug}):`);
   console.log(`  ${areas.length} áreas · ${users.length} usuarios · ${built.length} tickets`);
   console.log(`  Último ticket: ${formatTicketNumber(sequence)}`);
   console.log(`  Zona horaria de la empresa: ${businessHours.timezone}`);
@@ -556,14 +595,124 @@ async function main(): Promise<void> {
   console.log("\n  Tickets por estado:");
   for (const row of byStatus) console.log(`    ${row._id.padEnd(14)} ${row.count}`);
 
-  console.log(`\n  Contraseña de todas las cuentas: ${DEMO_PASSWORD}`);
-  console.log("  Cuentas destacadas:");
-  console.log("    arisleyda.tejada@tekzaya.com   administradora (IT y Sistemas)");
-  console.log("    daury.guzman@tekzaya.com       supervisor de área (IT y Sistemas)");
-  console.log("    elena.paredes@tekzaya.com      supervisora de RRHH, lectura global");
-  console.log("    diego.castillo@tekzaya.com     empleado (Ventas)");
+  // Módulo 2 al final y con su propio generador aleatorio: los tickets de arriba
+  // salen idénticos con o sin él.
+  const maintenance = await seedMaintenance(now, { linkTickets: true });
+  printMaintenanceSummary(maintenance, maintenance.workOrders);
+
+  const at = `@${company.emailDomain}`;
+  console.log("\n  Cuentas destacadas:");
+  for (const [user, role] of [
+    ["arisleyda.tejada", "administradora (IT y Sistemas)"],
+    ["daury.guzman", "supervisor de área (IT y Sistemas)"],
+    ["elena.paredes", "supervisora de RRHH, lectura global"],
+    ["diego.castillo", "empleado (Ventas)"],
+    ["lucia.herrera", "solicitante"],
+  ] as const) {
+    const email = `${user}${at}`;
+    if (users.some((item) => item.email === email)) console.log(`    ${email.padEnd(32)} ${role}`);
+  }
+}
+
+async function main(): Promise<void> {
+  console.log(`Conectando a ${env.MONGODB_URI}`);
+  await mongoose.connect(env.MONGODB_URI);
+
+  console.log("Limpiando colecciones de todas las empresas…");
+  await runAsPlatform(() =>
+    Promise.all([
+      Tenant.deleteMany({}),
+      Area.deleteMany({}),
+      User.deleteMany({}),
+      Ticket.deleteMany({}),
+      Message.deleteMany({}),
+      Notification.deleteMany({}),
+      AvailabilityLog.deleteMany({}),
+      Settings.deleteMany({}),
+      Counter.deleteMany({}),
+      Attachment.deleteMany({}),
+      Report.deleteMany({}),
+      clearMaintenanceData(),
+    ]),
+  );
+  // Una base sembrada antes de la multiempresa conserva los índices únicos
+  // globales (`name_1` en áreas): la segunda empresa chocaría con ellos.
+  await alignIndexes();
+  await runAsPlatform(async () => {
+    await Subscription.deleteMany({});
+    await SubscriptionEvent.deleteMany({});
+    await UsageCounter.deleteMany({});
+    await Invoice.deleteMany({});
+    await TenantUsageDaily.deleteMany({});
+    // La semilla recrea las empresas: lo que la auditoría decía de las anteriores ya no apunta a nada.
+    await PlatformAudit.deleteMany({});
+    await TenantNote.deleteMany({});
+  });
+  await seedPlans({ overwrite: true });
+
+  for (const company of COMPANIES) {
+    const tenant = await Tenant.create({
+      slug: company.slug,
+      name: company.name,
+      status: "active",
+      timezone: env.COMPANY_TIMEZONE,
+    });
+    await runAsTenant(tenant._id, () => seedCompany(company));
+    // La semilla escribe directo en los modelos, sin pasar por los límites: una
+    // empresa puede quedar por encima de su plan, como tras bajar de plan (§4.4).
+    const agents = await runAsTenant(tenant._id, async () => await User.countDocuments(AGENT_FILTER));
+    await assignPlan(tenant._id, company.plan, { now, ...(company.trial ? { status: "trialing" as const } : {}) });
+    console.log(`  plan ${company.plan}${company.trial ? " (en prueba)" : ""}, ${agents} técnicos`);
+  }
+
+  // Referencia para `npm run seed:refresh`, que adelanta las fechas días después.
+  // Es de la plataforma: todas las empresas se sembraron a la vez.
+  await Counter.collection.updateOne(
+    { _id: SEED_CLOCK_ID as never },
+    { $set: { seq: now.getTime() } },
+    { upsert: true },
+  );
+
+  // Consola de plataforma (plan SaaS F5): 8 semanas de uso para las gráficas y un
+  // operador de demostración con su aplicación de códigos ya configurada.
+  await runPlatformSnapshot({ days: 56, now });
+  await seedDemoOperator();
+
+  console.log(`\nContraseña de todas las cuentas: ${DEMO_PASSWORD}`);
+  console.log("Sin subdominio se entra en «demo» (DEV_TENANT); las otras, en http://<slug>.localhost:5173");
+  for (const company of COMPANIES.slice(1)) {
+    console.log(`  ${company.name.padEnd(16)} http://${company.slug}.localhost:5173  @${company.emailDomain}`);
+  }
 
   await mongoose.disconnect();
+}
+
+/**
+ * Dueño de la consola para la demostración, con un secreto TOTP conocido: se
+ * agrega a la aplicación de códigos con la clave que se imprime. Solo existe en
+ * la base de desarrollo; en producción el primero se crea con `platform:operator`.
+ */
+async function seedDemoOperator(): Promise<void> {
+  await runAsPlatform(() =>
+    PlatformUser.updateOne(
+      { email: DEMO_OPERATOR.email },
+      {
+        $set: {
+          name: DEMO_OPERATOR.name,
+          role: "owner",
+          status: "active",
+          passwordHash: bcrypt.hashSync(DEMO_PASSWORD, 10),
+          totpSecret: DEMO_OPERATOR.totpSecret,
+          totpEnabled: true,
+          totpLastStep: 0,
+          failedLoginAttempts: 0,
+        },
+        $unset: { lockedUntil: 1 },
+      },
+      { upsert: true },
+    ),
+  );
+  console.log(`Consola (http://localhost:5175): ${DEMO_OPERATOR.email}, clave TOTP ${DEMO_OPERATOR.totpSecret}`);
 }
 
 main().catch((error: unknown) => {

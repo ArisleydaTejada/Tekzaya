@@ -1,11 +1,15 @@
 import {
   AGGREGATION_LABEL,
+  ASSET_TYPES,
+  ASSET_TYPE_LABEL,
   CHART_META,
   CHART_TYPES,
   MEASURE_FAMILY_LABEL,
   MEASURE_FAMILIES,
   PRIORITIES,
   PRIORITY_LABEL,
+  REPORT_SOURCES,
+  REPORT_SOURCE_LABEL,
   SLA_STATES,
   SLA_STATE_LABEL,
   TICKET_STATUSES,
@@ -13,12 +17,14 @@ import {
   validateWidget,
   WIDGET_SORTS,
   WIDGET_SORT_LABEL,
-  type Aggregation,
-  type ChartType,
-  type DimensionKey,
+  WORK_ORDER_TYPES,
+  WORK_ORDER_TYPE_LABEL,
   type MeasureKey,
   type ReportCatalog,
+  type ReportSource,
   type ReportWidget,
+  AGGREGATIONS,
+  DIMENSION_KEYS,
 } from "@tekzaya/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -26,13 +32,11 @@ import { reportKeys, runReportWidget, type ReportScopeRequest } from "../../api/
 import { areaKeys, listAreas } from "../../api/tickets";
 import { XIcon } from "../../components/icons";
 import { ReportChart } from "./ReportChart";
+import { allOf, oneOf } from "../../lib/oneOf";
 
 /**
- * El panel del §7.8.3, con vista previa en vivo. La regla que lo gobierna es la del
- * spec: *"si una combinación no tiene sentido, el panel lo indica y deshabilita la
- * opción en lugar de mostrar un error"*. Quien decide qué tiene sentido es
- * `validateWidget`, el mismo que el servidor usa para rechazar: una sola definición de
- * lo posible, en `packages/shared`.
+ * Panel del §7.8.3: lo que no tiene sentido se deshabilita en vez de dar error. Lo decide
+ * `validateWidget` de `packages/shared`, el mismo que usa el servidor.
  */
 export function WidgetEditor({
   widget,
@@ -51,11 +55,14 @@ export function WidgetEditor({
   const problem = validateWidget(draft);
 
   const areas = useQuery({ queryKey: areaKeys.all, queryFn: listAreas });
+
   const categories = useMemo(() => {
     const list = areas.data ?? [];
+
     const inScope = draft.filters.areaId
       ? list.filter((area) => area.id === draft.filters.areaId)
       : list;
+
     return inScope.flatMap((area) => area.categories.map((item) => ({ ...item, area: area.name })));
   }, [areas.data, draft.filters.areaId]);
 
@@ -69,6 +76,35 @@ export function WidgetEditor({
 
   const set = (patch: Partial<ReportWidget>) => setDraft((current) => ({ ...current, ...patch }));
   const chartMeta = CHART_META[draft.chart];
+  const source = draft.source ?? "tickets";
+  // Mantenimiento solo aparece si el catálogo lo ofrece: quien no mantiene equipos ni lo ve.
+  const sources = REPORT_SOURCES.filter((option) => catalog.measures.some((measure) => measure.source === option));
+  const measures = catalog.measures.filter((measure) => measure.source === source);
+  const dimensions = catalog.dimensions.filter((item) => item.sources.includes(source));
+
+  /**
+   * Cambiar de fuente es empezar la gráfica de nuevo: ninguna medida ni dimensión de
+   * una sirve en la otra. Se queda el título, el área y los ajustes de presentación.
+   */
+  function switchSource(next: ReportSource) {
+    if (next === source) return;
+    const first = catalog.measures.find((measure) => measure.source === next);
+
+    if (!first) return;
+    setDraft((current) => {
+      const { groupBy: _group, splitBy: _split, ...rest } = current;
+
+      return {
+        ...rest,
+        source: next,
+        chart: "kpi",
+        measures: [{ key: first.key }],
+        filters: current.filters.areaId ? { areaId: current.filters.areaId } : {},
+        showTarget: false,
+      };
+    });
+  }
+
   const allowsSplit = chartMeta.dimensions[1] >= 2;
   const allowsGroup = chartMeta.dimensions[1] >= 1;
 
@@ -90,12 +126,35 @@ export function WidgetEditor({
         </header>
 
         <div className="space-y-5 px-5 py-4">
+          {/* 0 · Fuente (plan A6) */}
+          {sources.length > 1 && (
+            <Row label="Fuente de datos">
+              <div className="flex gap-1.5" role="radiogroup" aria-label="Fuente de datos">
+                {sources.map((option) => (
+                  <button
+                    key={option}
+                    role="radio"
+                    aria-checked={source === option}
+                    onClick={() => switchSource(option)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs ${
+                      source === option
+                        ? "border-accent bg-accent text-white"
+                        : "border-[var(--content-border)] text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
+                    }`}
+                  >
+                    {REPORT_SOURCE_LABEL[option]}
+                  </button>
+                ))}
+              </div>
+            </Row>
+          )}
+
           {/* 1 · Título */}
           <Row label="Título">
             <input
               value={draft.title}
               onChange={(event) => set({ title: event.target.value })}
-              className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-1.5 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+              className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2.5 py-1.5 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
             />
           </Row>
 
@@ -103,16 +162,19 @@ export function WidgetEditor({
           <Row label="¿Qué quieres medir?" hint={`Hasta ${chartMeta.measures[1]}`}>
             <div className="max-h-56 space-y-3 overflow-y-auto rounded-lg border border-[var(--content-border)] p-2.5">
               {MEASURE_FAMILIES.map((family) => {
-                const options = catalog.measures.filter((measure) => measure.family === family);
+                const options = measures.filter((measure) => measure.family === family);
+
                 if (!options.length) return null;
+
                 return (
                   <div key={family}>
-                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--content-ink-dim)]">
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[var(--content-ink-dim)]">
                       {MEASURE_FAMILY_LABEL[family]}
                     </p>
                     <div className="space-y-1">
                       {options.map((measure) => {
                         const chosen = draft.measures.find((item) => item.key === measure.key);
+
                         return (
                           <div key={measure.key} className="flex items-center gap-2">
                             <label className="flex flex-1 items-center gap-2 text-xs text-[var(--content-ink)]">
@@ -133,12 +195,12 @@ export function WidgetEditor({
                                   set({
                                     measures: draft.measures.map((item) =>
                                       item.key === measure.key
-                                        ? { ...item, aggregation: event.target.value as Aggregation }
+                                        ? { ...item, aggregation: oneOf(AGGREGATIONS, event.target.value) ?? item.aggregation }
                                         : item,
                                     ),
                                   })
                                 }
-                                className="rounded border border-[var(--content-border)] bg-[var(--content-bg)] px-1 py-0.5 text-[11px] text-[var(--content-ink)]"
+                                className="rounded border border-[var(--field-border)] bg-[var(--content-bg)] px-1 py-0.5 text-xs text-[var(--content-ink)]"
                               >
                                 {measure.aggregations.map((option) => (
                                   <option key={option} value={option}>
@@ -164,11 +226,11 @@ export function WidgetEditor({
                 label="Agrupar por"
                 value={draft.groupBy ?? ""}
                 onChange={(value) =>
-                  set({ groupBy: (value || undefined) as DimensionKey | undefined })
+                  set({ groupBy: oneOf(DIMENSION_KEYS, value) })
                 }
                 options={[
                   { value: "", label: "Sin agrupar" },
-                  ...catalog.dimensions.map((item) => ({ value: item.key, label: item.label })),
+                  ...dimensions.map((item) => ({ value: item.key, label: item.label })),
                 ]}
               />
             </Row>
@@ -178,10 +240,10 @@ export function WidgetEditor({
               <Select
                 label="Segmentar por"
                 value={draft.splitBy ?? ""}
-                onChange={(value) => set({ splitBy: (value || undefined) as DimensionKey | undefined })}
+                onChange={(value) => set({ splitBy: oneOf(DIMENSION_KEYS, value) })}
                 options={[
                   { value: "", label: "Sin segmentar" },
-                  ...catalog.dimensions
+                  ...dimensions
                     .filter((item) => item.key !== draft.groupBy)
                     .map((item) => ({ value: item.key, label: item.label })),
                 ]}
@@ -195,11 +257,12 @@ export function WidgetEditor({
               {CHART_TYPES.map((type) => {
                 const candidate = { ...draft, chart: type };
                 const incompatible = validateWidget(candidate) !== null && type !== draft.chart;
+
                 return (
                   <button
                     key={type}
                     disabled={incompatible}
-                    onClick={() => set({ chart: type as ChartType })}
+                    onClick={() => set({ chart: type })}
                     title={incompatible ? validateWidget(candidate)! : undefined}
                     className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
                       draft.chart === type
@@ -232,6 +295,34 @@ export function WidgetEditor({
                   ]}
                 />
               )}
+              {source === "maintenance" && (
+                <>
+                  <Chips
+                    options={ASSET_TYPES.map((value) => ({ value, label: ASSET_TYPE_LABEL[value] }))}
+                    selected={draft.filters.assetTypes ?? []}
+                    onChange={(values) =>
+                      set({
+                        filters: { ...draft.filters, assetTypes: values.length ? allOf(ASSET_TYPES, values) : undefined },
+                      })
+                    }
+                  />
+                  <Select
+                    label="Filtrar por tipo de orden"
+                    value={draft.filters.workOrderType ?? ""}
+                    onChange={(value) =>
+                      set({
+                        filters: { ...draft.filters, workOrderType: oneOf(WORK_ORDER_TYPES, value) },
+                      })
+                    }
+                    options={[
+                      { value: "", label: "Correctivas y preventivas" },
+                      ...WORK_ORDER_TYPES.map((value) => ({ value, label: WORK_ORDER_TYPE_LABEL[value] })),
+                    ]}
+                  />
+                </>
+              )}
+              {source === "tickets" && (
+              <>
               <Chips
                 options={PRIORITIES.map((value) => ({ value, label: PRIORITY_LABEL[value] }))}
                 selected={draft.filters.priorities ?? []}
@@ -239,7 +330,7 @@ export function WidgetEditor({
                   set({
                     filters: {
                       ...draft.filters,
-                      priorities: values.length ? (values as typeof PRIORITIES[number][]) : undefined,
+                      priorities: values.length ? allOf(PRIORITIES, values) : undefined,
                     },
                   })
                 }
@@ -251,7 +342,7 @@ export function WidgetEditor({
                   set({
                     filters: {
                       ...draft.filters,
-                      statuses: values.length ? (values as typeof TICKET_STATUSES[number][]) : undefined,
+                      statuses: values.length ? allOf(TICKET_STATUSES, values) : undefined,
                     },
                   })
                 }
@@ -263,7 +354,7 @@ export function WidgetEditor({
                   set({
                     filters: {
                       ...draft.filters,
-                      slaState: (value || undefined) as typeof SLA_STATES[number] | undefined,
+                      slaState: oneOf(SLA_STATES, value),
                     },
                   })
                 }
@@ -287,6 +378,8 @@ export function WidgetEditor({
                   ]}
                 />
               )}
+              </>
+              )}
             </div>
           </Row>
 
@@ -297,7 +390,7 @@ export function WidgetEditor({
                 <Select
                   label="Orden"
                   value={draft.sort}
-                  onChange={(value) => set({ sort: value as ReportWidget["sort"] })}
+                  onChange={(value) => set({ sort: oneOf(WIDGET_SORTS, value) ?? draft.sort })}
                   options={WIDGET_SORTS.map((value) => ({ value, label: WIDGET_SORT_LABEL[value] }))}
                 />
                 <Select
@@ -346,7 +439,7 @@ export function WidgetEditor({
                 onChange={(value) => set({ showLegend: value })}
               />
               <Toggle
-                label="Meta de SLA"
+                label={source === "maintenance" ? "Meta del 100 %" : "Meta de SLA"}
                 checked={draft.showTarget}
                 onChange={(value) => set({ showTarget: value })}
               />
@@ -410,13 +503,17 @@ export function WidgetEditor({
 /** Añade o quita una medida respetando el techo del tipo de gráfica. */
 function toggleMeasure(widget: ReportWidget, key: MeasureKey): ReportWidget["measures"] {
   const existing = widget.measures.find((item) => item.key === key);
+
   if (existing) {
     const rest = widget.measures.filter((item) => item.key !== key);
+
     // Una gráfica sin medidas no existe: la última no se puede quitar.
     return rest.length ? rest : widget.measures;
   }
+
   const max = CHART_META[widget.chart].measures[1];
   const next = [...widget.measures, { key }];
+
   return next.length > max ? [...widget.measures.slice(1), { key }] : next;
 }
 
@@ -433,7 +530,7 @@ function Row({
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-2">
         <label className="text-xs font-medium text-[var(--content-ink)]">{label}</label>
-        {hint && <span className="text-[11px] text-[var(--content-ink-dim)]">{hint}</span>}
+        {hint && <span className="text-xs text-[var(--content-ink-dim)]">{hint}</span>}
       </div>
       {children}
     </div>
@@ -457,7 +554,7 @@ function Select({
       aria-label={label}
       value={value}
       onChange={(event) => onChange(event.target.value)}
-      className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-1.5 text-xs text-[var(--content-ink)] outline-none focus:border-accent"
+      className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2.5 py-1.5 text-xs text-[var(--content-ink)] outline-none focus:border-accent"
     >
       {options.map((option) => (
         <option key={option.value} value={option.value}>
@@ -481,6 +578,7 @@ function Chips({
     <div className="flex flex-wrap gap-1">
       {options.map((option) => {
         const on = selected.includes(option.value);
+
         return (
           <button
             key={option.value}
@@ -491,7 +589,7 @@ function Chips({
                   : [...selected, option.value],
               )
             }
-            className={`rounded-full border px-2 py-0.5 text-[11px] ${
+            className={`rounded-full border px-2 py-0.5 text-xs ${
               on
                 ? "border-accent bg-accent/10 text-accent-ink"
                 : "border-[var(--content-border)] text-[var(--content-ink-dim)]"

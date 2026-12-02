@@ -10,6 +10,7 @@ import {
   type AwayReason,
 } from "@tekzaya/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { notify } from "../lib/notify";
 import { useId, useRef, useState } from "react";
 import {
   changeMyPassword,
@@ -21,17 +22,15 @@ import {
 import { ME_QUERY_KEY, useAuth } from "../auth/AuthContext";
 import { Avatar } from "../components/Avatar";
 import { PageHeader } from "../components/PageHeader";
+import { CameraIcon, CheckIcon, ClockIcon, KeyIcon, TrashIcon, UserIcon } from "../components/icons";
 import { Plate } from "../components/Plate";
-import { CheckIcon } from "../components/icons";
 import { formatWhen } from "../lib/format";
+import { oneOf } from "../lib/oneOf";
 
-/**
- * «Administrar perfil»: lo que cada persona decide de sí misma. El área, el rol
- * y el correo se muestran pero no se editan — los lleva quien administra, y
- * dejarlos aquí haría creer que se pueden cambiar pidiéndolo a la pantalla.
- */
+/** Área, rol y correo se muestran sin editar: los lleva quien administra. */
 export default function PerfilPage() {
   const { me } = useAuth();
+
   if (!me) return null;
 
   return (
@@ -43,20 +42,11 @@ export default function PerfilPage() {
 
       <div className="flex flex-col gap-4">
         <IdentityCard />
-        <AvailabilityCard />
+        {/* Quien solo pide no atiende nada: estar ausente no cambia nada para nadie. */}
+        {me?.role !== "requester" && <AvailabilityCard />}
         <PasswordCard />
       </div>
     </div>
-  );
-}
-
-/** Estado de guardado compartido por las tres tarjetas, sin librerías de más. */
-function Saved({ shown }: { shown: boolean }) {
-  if (!shown) return null;
-  return (
-    <span className="flex items-center gap-1 text-xs font-medium text-green">
-      <CheckIcon className="h-3.5 w-3.5" /> Guardado
-    </span>
   );
 }
 
@@ -71,6 +61,7 @@ function IdentityCard() {
     onSuccess: (updated) => {
       setError(null);
       queryClient.setQueryData(ME_QUERY_KEY, updated);
+      notify("Datos guardados", UserIcon);
     },
     onError: (cause: Error) => setError(cause.message),
   });
@@ -83,12 +74,9 @@ function IdentityCard() {
 
   return (
     <Plate className="p-5">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 className="font-display text-sm font-semibold uppercase tracking-wide text-[var(--content-ink)]">
-          Datos
-        </h2>
-        <Saved shown={save.isSuccess && !changed} />
-      </div>
+      <h2 className="mb-4 font-display text-sm font-semibold text-[var(--content-ink)]">
+        Datos
+      </h2>
 
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
         <PhotoPicker />
@@ -104,7 +92,7 @@ function IdentityCard() {
             value={name}
             maxLength={80}
             onChange={(event) => setName(event.target.value)}
-            className="w-full max-w-sm rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
+            className="w-full max-w-sm rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
           />
           {issue && changed && <p className="mt-1.5 text-xs text-red">{issue}</p>}
         </div>
@@ -120,7 +108,7 @@ function IdentityCard() {
         />
       </dl>
       <p className="mt-3 text-xs text-[var(--content-ink-dim)]">
-        El correo, el área y el rol los administra el equipo de sistemas o de RRHH.
+        El correo, el área y el rol los administra el administrador o el supervisor de RRHH.
       </p>
 
       {error && <p className="mt-3 text-sm text-red">{error}</p>}
@@ -155,8 +143,25 @@ function PhotoPicker() {
     },
     onError: (cause: Error) => setError(cause.message),
   };
-  const upload = useMutation({ mutationFn: uploadMyAvatar, ...onDone });
-  const remove = useMutation({ mutationFn: removeMyAvatar, ...onDone });
+
+  const upload = useMutation({
+    mutationFn: uploadMyAvatar,
+    ...onDone,
+    onSuccess: (updated) => {
+      onDone.onSuccess(updated);
+      notify("Foto actualizada", CameraIcon);
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: removeMyAvatar,
+    ...onDone,
+    onSuccess: (updated) => {
+      onDone.onSuccess(updated);
+      notify("Foto eliminada", TrashIcon, "red");
+    },
+  });
+
   const busy = upload.isPending || remove.isPending;
 
   if (!me) return null;
@@ -173,13 +178,17 @@ function PhotoPicker() {
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
+
             if (!file) return;
+
             // Se avisa antes de subir: esperar la subida para enterarse de que no cabía
             // es tiempo perdido. El servidor lo vuelve a comprobar de todos modos.
             if (file.size > MAX_AVATAR_BYTES) {
               setError("La foto supera los 2 MB");
+
               return;
             }
+
             upload.mutate(file);
           }}
         />
@@ -199,7 +208,7 @@ function PhotoPicker() {
             {remove.isPending ? "Quitando…" : "Quitar foto"}
           </button>
         )}
-        <p className="text-[11px] text-[var(--content-ink-dim)]">PNG, JPG o WebP · máx. 2 MB</p>
+        <p className="text-xs text-[var(--content-ink-dim)]">PNG, JPG o WebP · máx. 2 MB</p>
         {error && <p className="text-xs text-red">{error}</p>}
       </div>
     </div>
@@ -235,13 +244,16 @@ function AvailabilityCard() {
               state: "away",
               reason,
               // El selector da un día; el contrato pide un instante.
-              ...(until ? { awayUntil: new Date(`${until}T23:59:59`).toISOString() } : {}),
+              awayUntil: until ? new Date(`${until}T23:59:59`).toISOString() : undefined,
             }
           : { state: "available" },
       ),
-    onSuccess: (updated) => {
+    onSuccess: (updated, next) => {
       setError(null);
       queryClient.setQueryData(ME_QUERY_KEY, updated);
+
+      if (next === "away") notify("Quedaste como ausente", ClockIcon, "amber");
+      else notify("Quedaste como disponible", CheckIcon);
     },
     onError: (cause: Error) => setError(cause.message),
   });
@@ -250,7 +262,7 @@ function AvailabilityCard() {
 
   return (
     <Plate className="p-5">
-      <h2 className="mb-4 font-display text-sm font-semibold uppercase tracking-wide text-[var(--content-ink)]">
+      <h2 className="mb-4 font-display text-sm font-semibold text-[var(--content-ink)]">
         Disponibilidad
       </h2>
 
@@ -279,8 +291,8 @@ function AvailabilityCard() {
             <select
               id="motivo"
               value={reason}
-              onChange={(event) => setReason(event.target.value as AwayReason)}
-              className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
+              onChange={(event) => setReason(oneOf(AWAY_REASONS, event.target.value) ?? reason)}
+              className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
             >
               {AWAY_REASONS.map((item) => (
                 <option key={item} value={item}>
@@ -301,7 +313,7 @@ function AvailabilityCard() {
               type="date"
               value={until}
               onChange={(event) => setUntil(event.target.value)}
-              className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
+              className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
             />
           </div>
         </div>
@@ -340,6 +352,7 @@ function PasswordCard() {
       setCurrent("");
       setNext("");
       setRepeat("");
+      notify("Contraseña actualizada", KeyIcon);
     },
     onError: (cause: Error) => setError(cause.message),
   });
@@ -350,12 +363,9 @@ function PasswordCard() {
 
   return (
     <Plate className="p-5">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h2 className="font-display text-sm font-semibold uppercase tracking-wide text-[var(--content-ink)]">
-          Contraseña
-        </h2>
-        <Saved shown={save.isSuccess && current === ""} />
-      </div>
+      <h2 className="mb-4 font-display text-sm font-semibold text-[var(--content-ink)]">
+        Contraseña
+      </h2>
 
       <div className="grid gap-3 sm:grid-cols-3">
         <PasswordField label="Actual" value={current} onChange={setCurrent} autoComplete="current-password" />
@@ -395,6 +405,7 @@ function PasswordField({
   autoComplete: string;
 }) {
   const id = useId();
+
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
@@ -406,7 +417,7 @@ function PasswordField({
         value={value}
         autoComplete={autoComplete}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       />
     </div>
   );

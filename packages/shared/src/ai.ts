@@ -1,22 +1,30 @@
 import { z } from "zod";
 import { objectId } from "./common";
 import { priority } from "./enums";
+import { perspective, reportWidget } from "./report";
+import { aiFeatures } from "./settings";
+import { statsPeriod, statsScope } from "./stats";
 
 // Todo lo de IA comparte una regla: **puede no haber respuesta**. Cada esquema
 // admite `null`, y la interfaz está obligada a contemplarlo. Es lo que hace que
 // apagar Gemini no rompa nada (spec §6.3).
 
 /** Qué funciones de IA puede ofrecer este servidor ahora mismo. */
+export const AI_UNAVAILABLE_REASONS = ["not_in_plan", "no_key", "quota_exhausted"] as const;
+export type AiUnavailableReason = (typeof AI_UNAVAILABLE_REASONS)[number];
+
 export const aiStatus = z.object({
   /** Hay clave configurada en el backend. Sin ella, todo lo demás da igual. */
   configured: z.boolean(),
-  enabled: z.object({
-    suggestArea: z.boolean(),
-    classify: z.boolean(),
-    summary: z.boolean(),
-    autocomplete: z.boolean(),
-    detectIncidents: z.boolean(),
-  }),
+  enabled: aiFeatures,
+  /** Cupo del mes según el plan (plan SaaS F2); `limit: null` = sin tope. */
+  quota: z.object({ used: z.number(), limit: z.number().nullable() }).optional(),
+  /**
+   * Por qué no hay IA cuando `configured` es `false`: el plan no la incluye, el
+   * servidor no tiene clave o se gastó el cupo del mes. Cada caso pide un aviso
+   * distinto en Configuración.
+   */
+  unavailableReason: z.enum(AI_UNAVAILABLE_REASONS).nullable().optional(),
 });
 export type AiStatus = z.infer<typeof aiStatus>;
 
@@ -104,6 +112,41 @@ export type IncidentGroup = z.infer<typeof incidentGroup>;
 
 export const incidentResponse = z.object({ incident: incidentGroup.nullable() });
 export type IncidentResponse = z.infer<typeof incidentResponse>;
+
+// ── Reportes a partir de una descripción ──────────────────────
+
+/** Lo que la persona escribe: "tickets creados e incidentes de marzo". */
+export const reportDraftInput = z.object({
+  prompt: z.string().trim().min(8, "Describe un poco más el reporte").max(500),
+});
+export type ReportDraftInput = z.infer<typeof reportDraftInput>;
+
+/**
+ * El borrador es un reporte del constructor como cualquier otro: alcance, período
+ * y gráficas del catálogo. La IA no calcula ningún número; las gráficas se piden
+ * después a `/reports/query`, con las mismas reglas de alcance de siempre.
+ */
+export const reportDraft = z.object({
+  title: z.string().max(80),
+  scope: statsScope,
+  period: statsPeriod,
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  perspective: perspective.optional(),
+  widgets: z.array(reportWidget).min(1).max(12),
+});
+export type ReportDraft = z.infer<typeof reportDraft>;
+
+/** Por qué no hay borrador: sin IA, con prisa o sin entender lo pedido. */
+export const REPORT_DRAFT_MISSES = ["unavailable", "too_fast", "not_understood"] as const;
+export const reportDraftMiss = z.enum(REPORT_DRAFT_MISSES);
+export type ReportDraftMiss = z.infer<typeof reportDraftMiss>;
+
+export const reportDraftResponse = z.object({
+  draft: reportDraft.nullable(),
+  reason: reportDraftMiss.nullable(),
+});
+export type ReportDraftResponse = z.infer<typeof reportDraftResponse>;
 
 /**
  * Modelo por defecto: familia Flash, por velocidad y costo (spec §6.1). Se eligió

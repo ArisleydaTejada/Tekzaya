@@ -14,13 +14,18 @@ import { validateBody } from "../../middleware/validate";
 import { Ticket } from "../../models/ticket.model";
 import { User } from "../../models/user.model";
 import { AvailabilityLog } from "../../models/support.models";
+import { assertPasswordPolicy, currentTenant, passwordPolicyOf } from "../access/access.service";
 import { buildMeResponse } from "../auth/auth.service";
+import { ACCESS_COOKIE, impersonationOf, issueSession } from "../auth/tokens";
+import { currentEntitlements } from "../billing/entitlements";
 import { notify, supervisorsOf } from "../notifications/notifications.service";
 
 const router = Router();
 
-router.get("/me", async (_req, res) => {
-  res.json(await buildMeResponse(res.locals.actor.id));
+router.get("/me", async (req, res) => {
+  const me = await buildMeResponse(res.locals.actor.id);
+  const impersonation = impersonationOf((req.cookies as Record<string, string | undefined>)[ACCESS_COOKIE]);
+  res.json(impersonation ? { ...me, impersonation } : me);
 });
 
 // ── Mi perfil (pantalla "Administrar perfil") ─────────────
@@ -63,8 +68,16 @@ router.post("/me/password", validateBody(changePasswordInput), async (req, res) 
     throw new AppError(422, "invalid_credentials", "La contraseña actual no es correcta");
   }
 
+  const [tenant, ent] = await Promise.all([currentTenant(), currentEntitlements()]);
+  assertPasswordPolicy(input.password, passwordPolicyOf(tenant, ent));
+
   user.set("passwordHash", await bcrypt.hash(input.password, 10));
+  user.set("passwordChangedAt", new Date());
+  // Las sesiones abiertas en otros equipos se cierran (plan SaaS §5.3); esta sigue
+  // con una cookie nueva.
+  user.set("sessionVersion", (user.get("sessionVersion") ?? 0) + 1);
   await user.save();
+  issueSession(res, user);
 
   res.status(204).end();
 });

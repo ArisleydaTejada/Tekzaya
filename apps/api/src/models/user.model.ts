@@ -1,5 +1,6 @@
 import { AVAILABILITY_STATES, AWAY_REASONS, ROLES, USER_STATUSES } from "@tekzaya/shared";
 import { model, Schema } from "mongoose";
+import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 const availabilitySchema = new Schema(
   {
@@ -14,7 +15,7 @@ const availabilitySchema = new Schema(
 const userSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    email: { type: String, required: true, lowercase: true, trim: true },
     // Ausente en las cuentas que solo entran con Google; nunca sale de la API.
     passwordHash: { type: String, select: false },
     googleId: { type: String, sparse: true },
@@ -31,6 +32,13 @@ const userSchema = new Schema(
     availability: { type: availabilitySchema, default: () => ({ state: "available" }) },
 
     lastLoginAt: { type: Date },
+    /**
+     * Versión de sesión (plan SaaS §5.3): va en el JWT como `ver`. Cambiar la
+     * contraseña la sube y deja sin valor las sesiones abiertas en otros equipos.
+     */
+    sessionVersion: { type: Number, default: 0 },
+    /** Para la caducidad de contraseña que fija la empresa. */
+    passwordChangedAt: { type: Date },
     failedLoginAttempts: { type: Number, default: 0 },
     lockedUntil: { type: Date },
 
@@ -47,7 +55,10 @@ const userSchema = new Schema(
   { timestamps: true },
 );
 
-userSchema.index({ areaId: 1, status: 1 });
-userSchema.index({ accessTokenHash: 1 }, { sparse: true });
+// El correo es único dentro de la empresa: la misma persona puede estar en dos.
+userSchema.index({ tenantId: 1, email: 1 }, { unique: true });
+userSchema.index({ tenantId: 1, areaId: 1, status: 1 });
+userSchema.index({ tenantId: 1, accessTokenHash: 1 }, { sparse: true });
 
+userSchema.plugin(tenantPlugin);
 export const User = model("User", userSchema, "users");

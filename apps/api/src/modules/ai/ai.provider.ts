@@ -1,6 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import { env, isAiConfigured } from "../../config/env";
+import { consumeAiAction } from "../billing/usage";
 
 /**
  * La frontera con el proveedor. Todo lo que sabe el resto del sistema sobre
@@ -148,6 +149,20 @@ ${INJECTION_GUARD}`,
   };
 }
 
+/**
+ * Cada llamada al proveedor gasta una acción del cupo mensual de la empresa
+ * (plan SaaS §4.2). Sin cupo, la respuesta es `null`: lo mismo que sin clave, así
+ * que ninguna pantalla se rompe al llegar al límite (corte suave, §11).
+ */
+export function metered(base: AiProvider): AiProvider {
+  if (!base.configured) return base;
+  return {
+    configured: true,
+    json: async (request) => ((await consumeAiAction()) ? base.json(request) : null),
+    text: async (request) => ((await consumeAiAction()) ? base.text(request) : null),
+  };
+}
+
 let base: AiProvider | null = null;
 let hardened: AiProvider | null = null;
 
@@ -156,13 +171,13 @@ export function aiProvider(): AiProvider {
     base ??= isAiConfigured
       ? new GeminiProvider(env.GEMINI_API_KEY!, env.GEMINI_MODEL)
       : new DisabledAiProvider();
-    hardened = harden(base);
+    hardened = metered(harden(base));
   }
   return hardened;
 }
 
-/** Solo para las pruebas: sustituye el proveedor, que se sigue blindando igual. */
+/** Solo para las pruebas: sustituye el proveedor, que se sigue blindando y midiendo igual. */
 export function setAiProvider(next: AiProvider | null): void {
   base = next;
-  hardened = next ? harden(next) : null;
+  hardened = next ? metered(harden(next)) : null;
 }

@@ -5,15 +5,24 @@ import {
   notificationEvent,
   ticketMessageEvent,
   ticketUpdatedEvent,
+  workOrderUpdatedEvent,
+  formatWorkOrderNumber,
   type NotificationListResponse,
 } from "@tekzaya/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, use, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { io, type Socket } from "socket.io-client";
+import { notifyEvent } from "../lib/notify";
+import { useNavigate } from "react-router-dom";
+import type { z } from "zod";
 import { refreshSession } from "../api/client";
 import { notificationKeys } from "../api/notifications";
 import { statsKeys } from "../api/stats";
 import { ticketKeys } from "../api/tickets";
+import { assetKeys } from "../api/assets";
+import { planKeys } from "../api/plans";
+import { maintenanceKeys } from "../api/maintenance";
+import { workOrderKeys } from "../api/workOrders";
 import { useAuth } from "../auth/AuthContext";
 
 interface RealtimeValue {
@@ -25,19 +34,29 @@ interface RealtimeValue {
 
 const RealtimeContext = createContext<RealtimeValue | null>(null);
 
+/** Cada evento se valida al llegar: lo que no tiene la forma esperada se descarta. */
+function listen<T>(socket: Socket, event: string, schema: z.ZodType<T>, handle: (data: T) => void): void {
+  socket.on(event, (payload) => {
+    const parsed = schema.safeParse(payload);
+
+    if (parsed.success) handle(parsed.data);
+  });
+}
+
 /**
- * El socket se abre una vez por sesión y vive en la raíz de la aplicación. Lo que
- * llega por él **no se pinta**: se usa para invalidar la caché de TanStack Query y
- * que la pantalla vuelva a pedir los datos por la API, que es la que filtra por
- * permisos. Así un evento mal dirigido no puede mostrar nada que la API no daría.
- *
- * La única excepción son las notificaciones: el evento ya trae la notificación
- * entera, dirigida a la sala privada de esa persona, y añadirla a la caché evita un
- * viaje de ida y vuelta justo cuando lo que importa es que la campana reaccione ya.
+ * Lo que llega por el socket no se pinta: invalida la caché y los datos vuelven por la API,
+ * que filtra permisos. Las notificaciones sí entran directas: ya vienen a la sala privada.
  */
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const { me } = useAuth();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
+
   const [connected, setConnected] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   /** Salas pedidas antes de que el socket estuviera listo, o perdidas al reconectar. */
@@ -53,14 +72,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     socket.on("connect", () => {
       setConnected(true);
+
       for (const ticketId of watched.current) {
         socket.emit(REALTIME_COMMANDS.watchTicket, ticketId);
       }
     });
     socket.on("disconnect", () => setConnected(false));
-    // Un rechazo del servidor (cookie caducada, p. ej. tras suspender el equipo) no
-    // se reintenta solo: se renueva la sesión y se vuelve a conectar. Si no se puede
-    // renovar, `apiFetch` ya llevará al inicio de sesión en la próxima petición.
+    // Un rechazo del servidor (cookie caducada) no se reintenta solo: se renueva la sesión y se reconecta.
     socket.on("connect_error", (error) => {
       if (socket.active || error.message !== "unauthenticated") return;
       void refreshSession().then((renewed) => {
@@ -68,17 +86,15 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       });
     });
 
-    socket.on(REALTIME_EVENTS.notification, (payload: unknown) => {
-      const parsed = notificationEvent.safeParse(payload);
-      if (!parsed.success) return;
-
+    listen(socket, REALTIME_EVENTS.notification, notificationEvent, (event) => {
+      notifyEvent(event, (path) => navigateRef.current(path));
       queryClient.setQueriesData<NotificationListResponse>(
         { queryKey: notificationKeys.all },
         (current) =>
           current
             ? {
                 ...current,
-                items: [parsed.data, ...current.items].slice(0, current.limit),
+                items: [event, ...current.items].slice(0, current.limit),
                 total: current.total + 1,
                 unread: current.unread + 1,
               }
@@ -89,20 +105,31 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       void queryClient.invalidateQueries({ queryKey: ticketKeys.lists() });
     });
 
-    socket.on(REALTIME_EVENTS.ticketUpdated, (payload: unknown) => {
-      const parsed = ticketUpdatedEvent.safeParse(payload);
-      if (!parsed.success) return;
+    listen(socket, REALTIME_EVENTS.ticketUpdated, ticketUpdatedEvent, (event) => {
       void queryClient.invalidateQueries({ queryKey: ticketKeys.lists() });
       void queryClient.invalidateQueries({
-        queryKey: ticketKeys.detail(formatTicketNumber(parsed.data.number)),
+        queryKey: ticketKeys.detail(formatTicketNumber(event.number)),
       });
       void queryClient.invalidateQueries({ queryKey: statsKeys.all });
     });
 
-    socket.on(REALTIME_EVENTS.ticketMessage, (payload: unknown) => {
-      const parsed = ticketMessageEvent.safeParse(payload);
-      if (!parsed.success) return;
-      void queryClient.invalidateQueries({ queryKey: ticketKeys.messages(parsed.data.ticketId) });
+    listen(socket, REALTIME_EVENTS.ticketMessage, ticketMessageEvent, (event) => {
+      void queryClient.invalidateQueries({ queryKey: ticketKeys.messages(event.ticketId) });
+    });
+
+    // Una OT cambió en el área: listas, su ficha y los equipos (su estado pudo cambiar).
+    listen(socket, REALTIME_EVENTS.workOrderUpdated, workOrderUpdatedEvent, (event) => {
+      void queryClient.invalidateQueries({ queryKey: workOrderKeys.lists() });
+      void queryClient.invalidateQueries({
+        queryKey: workOrderKeys.detail(formatWorkOrderNumber(event.number)),
+      });
+      void queryClient.invalidateQueries({ queryKey: assetKeys.all });
+      // Completar un preventivo puede mover la fecha de su plan y cambia el calendario.
+      void queryClient.invalidateQueries({ queryKey: planKeys.all });
+      void queryClient.invalidateQueries({ queryKey: maintenanceKeys.all });
+      // Una falla nueva o un costo cargado cambian los números de «¿Reparar o reemplazar?».
+      // El servidor solo vuelve a llamar a la IA si cambió el historial.
+      void queryClient.invalidateQueries({ queryKey: ["ai", "replacement"] });
     });
 
     return () => {
@@ -147,6 +174,7 @@ export function useWatchTicket(ticketId: string | undefined): void {
   useEffect(() => {
     if (!ticketId) return;
     watchTicket(ticketId);
+
     return () => unwatchTicket(ticketId);
   }, [ticketId, watchTicket, unwatchTicket, connected]);
 }

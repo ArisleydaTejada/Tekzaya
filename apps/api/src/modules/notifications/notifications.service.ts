@@ -18,6 +18,13 @@ export interface NotificationInput {
   ticketId?: Types.ObjectId;
   /** Número del ticket, si quien avisa ya lo tiene a mano; si no, se consulta. */
   ticketNumber?: number;
+  /** Avisos del módulo 2 que llevan a una orden de trabajo. */
+  workOrderId?: Types.ObjectId;
+  workOrderNumber?: number;
+  sparePartId?: Types.ObjectId;
+  sparePartNumber?: number;
+  assetId?: Types.ObjectId;
+  assetNumber?: number;
 }
 
 function viewOf(
@@ -32,6 +39,12 @@ function viewOf(
     ...(input.body ? { body: input.body } : {}),
     ...(input.ticketId ? { ticketId: String(input.ticketId) } : {}),
     ...(ticketNumber ? { ticketNumber } : {}),
+    ...(input.workOrderId ? { workOrderId: String(input.workOrderId) } : {}),
+    ...(input.workOrderNumber ? { workOrderNumber: input.workOrderNumber } : {}),
+    ...(input.sparePartId ? { sparePartId: String(input.sparePartId) } : {}),
+    ...(input.sparePartNumber ? { sparePartNumber: input.sparePartNumber } : {}),
+    ...(input.assetId ? { assetId: String(input.assetId) } : {}),
+    ...(input.assetNumber ? { assetNumber: input.assetNumber } : {}),
     createdAt: (doc.createdAt ?? new Date()).toISOString(),
   };
 }
@@ -50,6 +63,9 @@ export async function notify(
       title: input.title,
       ...(input.body ? { body: input.body } : {}),
       ...(input.ticketId ? { ticketId: input.ticketId } : {}),
+      ...(input.workOrderId ? { workOrderId: input.workOrderId } : {}),
+      ...(input.sparePartId ? { sparePartId: input.sparePartId } : {}),
+      ...(input.assetId ? { assetId: input.assetId } : {}),
     })),
   );
 
@@ -69,6 +85,7 @@ export async function supervisorsOf(areaId: string | Types.ObjectId): Promise<st
   const supervisors = await User.find({
     areaId: String(areaId),
     isAreaSupervisor: true,
+    role: { $ne: "requester" },
     status: "active",
   })
     .select("_id")
@@ -95,12 +112,19 @@ export async function availableAmong(userIds: readonly string[]): Promise<string
   return available.map((user) => String(user._id));
 }
 
-/** Miembros activos del área, sin contar a quien provoca el aviso. */
+/**
+ * Agentes activos del área, sin contar a quien provoca el aviso. Los solicitantes
+ * quedan fuera: no atienden el área, así que sus avisos no les tocan.
+ */
 export async function areaMembersExcept(
   areaId: string | Types.ObjectId,
   excludeIds: readonly string[],
 ): Promise<string[]> {
-  const members = await User.find({ areaId: String(areaId), status: "active" })
+  const members = await User.find({
+    areaId: String(areaId),
+    status: "active",
+    role: { $ne: "requester" },
+  })
     .select("_id")
     .lean();
   const excluded = new Set(excludeIds.map(String));

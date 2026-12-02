@@ -12,7 +12,12 @@ export default defineConfig({
       // y las haría depender de que Google esté disponible. Cada prueba de IA
       // inyecta su propio proveedor de mentira con `setAiProvider`.
       GEMINI_API_KEY: "",
+      // La empresa a la que van las peticiones sin subdominio ni `X-Tenant`.
+      DEV_TENANT: "prueba",
     },
+    // La base de pruebas se borra una vez al empezar: así sus índices son siempre
+    // los del código, sin restos de versiones anteriores.
+    globalSetup: ["src/test/globalSetup.ts"],
     // Comparten una única base: en paralelo se pisarían las colecciones.
     fileParallelism: false,
     hookTimeout: 30_000,

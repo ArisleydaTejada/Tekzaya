@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from "@tekzaya/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { Notification } from "../../models/support.models";
@@ -121,10 +122,10 @@ describe("acceso a la administración", () => {
 
     const festivos = await rrhh.patch("/api/v1/settings").send({ holidays: ["2026-12-25"] });
     expect(festivos.status).toBe(200);
-    expect(festivos.body.holidays).toEqual(["2026-12-25"]);
+    expect(festivos.body.holidays).toEqual([{ date: "2026-12-25", name: "", annual: false }]);
 
     const ia = await rrhh.patch("/api/v1/settings").send({
-      aiEnabled: { suggestArea: false, classify: false, summary: false, autocomplete: false, detectIncidents: false },
+      aiEnabled: { ...DEFAULT_SETTINGS.aiEnabled, suggestArea: false },
     });
     expect(ia.status).toBe(403);
 
@@ -132,6 +133,19 @@ describe("acceso a la administración", () => {
       .patch("/api/v1/settings")
       .send({ reportLimits: { maxSavedReports: 1, maxWidgetsPerReport: 1 } });
     expect(limites.status).toBe(403);
+  });
+
+  it("no deja cerrar un ticket en espera antes de recordar al solicitante", async () => {
+    const admin = await loginAs(fixture.users.admin.email);
+
+    const juntos = await admin
+      .patch("/api/v1/settings")
+      .send({ onHoldReminderDays: 6, onHoldAutoCloseDays: 4 });
+    expect(juntos.status).toBe(400);
+
+    // Llega solo uno de los dos: se compara con el recordatorio ya guardado (5).
+    expect((await admin.patch("/api/v1/settings").send({ onHoldAutoCloseDays: 3 })).status).toBe(400);
+    expect((await admin.patch("/api/v1/settings").send({ onHoldAutoCloseDays: 5 })).status).toBe(200);
   });
 });
 
@@ -381,6 +395,27 @@ describe("áreas y categorías", () => {
       .post("/api/v1/admin/areas")
       .send({ name: "Marketing", color: "#111111" });
     expect(repetida.status).toBe(409);
+  });
+
+  it("borra un área recién creada, pero no una que ya tiene gente o tickets", async () => {
+    const admin = await loginAs(fixture.users.admin.email);
+    const created = await admin.post("/api/v1/admin/areas").send({ name: "Compras", color: "#7c8cae", categories: [] });
+    const compras = created.body.items.find((area: { name: string }) => area.name === "Compras");
+    const removed = await admin.delete(`/api/v1/admin/areas/${compras.id}`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.items.some((area: { name: string }) => area.name === "Compras")).toBe(false);
+
+    expect((await admin.delete(`/api/v1/admin/areas/${String(fixture.areas.it)}`)).status).toBe(409);
+
+    // Un área donde solo está el administrador se borra: él pasa a otra.
+    const solo = await admin.post("/api/v1/admin/areas").send({ name: "Inicial", color: "#7c8cae", categories: [] });
+    const inicial = solo.body.items.find((area: { name: string }) => area.name === "Inicial");
+    await User.updateOne({ _id: fixture.users.admin.id }, { $set: { areaId: inicial.id } });
+    expect((await admin.delete(`/api/v1/admin/areas/${inicial.id}`)).status).toBe(200);
+    const moved = await User.findById(fixture.users.admin.id).lean();
+    expect(String(moved!.areaId)).not.toBe(inicial.id);
+    const supervisor = await loginAs(fixture.users.supIt.email);
+    expect((await supervisor.delete(`/api/v1/admin/areas/${String(fixture.areas.it)}`)).status).toBe(403);
   });
 
   it("no desactiva un área con tickets sin cerrar", async () => {

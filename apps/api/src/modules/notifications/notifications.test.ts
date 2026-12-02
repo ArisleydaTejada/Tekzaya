@@ -1,5 +1,6 @@
 import type { Types } from "mongoose";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { clearSentMail, sentMail } from "../../mail/mailer";
 import { Notification } from "../../models/support.models";
 import { Ticket } from "../../models/ticket.model";
 import {
@@ -109,6 +110,38 @@ describe("notificaciones", () => {
       expect(await inboxOf(fx.users.employeeIt.id)).toHaveLength(0);
     });
 
+    it("el ticket nuevo y las respuestas entre solicitante y responsable llegan también por correo", async () => {
+      clearSentMail();
+      const requester = await loginAs(fx.users.employeeVentas.email);
+      const created = await requester
+        .post("/api/v1/tickets")
+        .send({
+          title: "No tengo acceso al CRM",
+          description: "Desde esta mañana el CRM me rechaza la contraseña.",
+          areaId: String(fx.areas.it),
+        })
+        .expect(201);
+      const to = () => sentMail().map((mail) => mail.to);
+      expect(to()).toEqual(expect.arrayContaining([fx.users.supIt.email, fx.users.agentIt.email]));
+      expect(to()).not.toContain(fx.users.employeeVentas.email);
+
+      const agent = await loginAs(fx.users.agentIt.email);
+      await agent.post(`/api/v1/tickets/${created.body.id}/take`).expect(200);
+      clearSentMail();
+      await agent.post(`/api/v1/tickets/${created.body.id}/messages`).send({ type: "public", body: "¿Probaste cerrar sesión?" });
+      expect(to()).toEqual([fx.users.employeeVentas.email]);
+      expect(sentMail()[0]!.text).toContain("¿Probaste cerrar sesión?");
+
+      clearSentMail();
+      await requester.post(`/api/v1/tickets/${created.body.id}/messages`).send({ type: "public", body: "Sí, sigue igual." });
+      expect(to()).toEqual([fx.users.agentIt.email]);
+
+      // Las notas internas no salen por correo.
+      clearSentMail();
+      await agent.post(`/api/v1/tickets/${created.body.id}/messages`).send({ type: "internal", body: "Revisar el LDAP" });
+      expect(sentMail()).toHaveLength(0);
+    });
+
     it("crear en nombre de un compañero le avisa a él", async () => {
       const agent = await loginAs(fx.users.agentIt.email);
       await agent
@@ -150,7 +183,7 @@ describe("notificaciones", () => {
       ).toHaveLength(1);
     });
 
-    it("una respuesta pública del área avisa al solicitante; una nota interna no avisa a nadie", async () => {
+    it("una respuesta pública del área avisa al solicitante; una nota interna sin otros responsables no avisa a nadie", async () => {
       const ticket = await seedTicket({
         areaId: fx.areas.it,
         requesterId: fx.users.employeeIt.id,
@@ -175,6 +208,70 @@ describe("notificaciones", () => {
       // La nota interna no genera ni un aviso: ni al solicitante (que no debe saber
       // que existe) ni al resto, que ya tiene el ticket en su lista.
       expect(await inboxOf(fx.users.employeeIt.id)).toHaveLength(1);
+    });
+
+    it("una nota interna avisa a los demás responsables, no al solicitante ni a quien la escribe", async () => {
+      const ticket = await seedTicket({
+        areaId: fx.areas.it,
+        requesterId: fx.users.employeeIt.id,
+        assigneeIds: [fx.users.agentIt.id, fx.users.supIt.id],
+        status: "in_progress",
+      });
+
+      const agent = await loginAs(fx.users.agentIt.email);
+      await agent
+        .post(`/api/v1/tickets/${ticket._id}/messages`)
+        .send({ type: "internal", body: "Ojo: su cuenta está bloqueada en el directorio." })
+        .expect(201);
+
+      const colleague = await inboxOf(fx.users.supIt.id);
+      expect(colleague.map((item) => item.type)).toEqual(["ticket_internal_note"]);
+      expect(colleague[0]!.title).toContain("Aldo Agente");
+
+      expect(await inboxOf(fx.users.agentIt.id)).toHaveLength(0);
+      expect(await inboxOf(fx.users.employeeIt.id)).toHaveLength(0);
+    });
+
+    it("la respuesta pública de un responsable avisa al solicitante y a los otros responsables", async () => {
+      const ticket = await seedTicket({
+        areaId: fx.areas.it,
+        requesterId: fx.users.employeeIt.id,
+        assigneeIds: [fx.users.agentIt.id, fx.users.supIt.id],
+        status: "in_progress",
+      });
+
+      const agent = await loginAs(fx.users.agentIt.email);
+      await agent
+        .post(`/api/v1/tickets/${ticket._id}/messages`)
+        .send({ type: "public", body: "Ya estamos revisando tu acceso." })
+        .expect(201);
+
+      expect((await inboxOf(fx.users.employeeIt.id)).map((item) => item.type)).toEqual(["ticket_reply"]);
+
+      const colleague = await inboxOf(fx.users.supIt.id);
+      expect(colleague.map((item) => item.type)).toEqual(["ticket_assignee_reply"]);
+      expect(colleague[0]!.title).toContain("Aldo Agente");
+
+      expect(await inboxOf(fx.users.agentIt.id)).toHaveLength(0);
+    });
+
+    it("la respuesta del solicitante no se repite como aviso de compañero", async () => {
+      const ticket = await seedTicket({
+        areaId: fx.areas.it,
+        requesterId: fx.users.employeeIt.id,
+        assigneeIds: [fx.users.agentIt.id, fx.users.supIt.id],
+        status: "in_progress",
+      });
+
+      const requester = await loginAs(fx.users.employeeIt.email);
+      await requester
+        .post(`/api/v1/tickets/${ticket._id}/messages`)
+        .send({ type: "public", body: "Sigue igual." })
+        .expect(201);
+
+      for (const id of [fx.users.agentIt.id, fx.users.supIt.id]) {
+        expect((await inboxOf(id)).map((item) => item.type)).toEqual(["ticket_reply"]);
+      }
     });
 
     it("la respuesta del solicitante avisa a los responsables", async () => {

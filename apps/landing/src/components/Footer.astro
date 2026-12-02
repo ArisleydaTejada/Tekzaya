@@ -1,0 +1,64 @@
+---
+import { Image } from "astro:assets";
+import lockup from "../assets/logo/LogoTekzayaTextDark.png";
+import lockupWhite from "../assets/logo/LogoTekzayaTextWhite.png";
+import { CONTACT_EMAIL, LOGIN_URL, SIGNUP_URL } from "../lib/site";
+
+const COLUMNS = [
+  {
+    title: "Producto",
+    links: [
+      { href: "/#producto", label: "Tickets y Mantenimiento" },
+      { href: "/#funciones", label: "Funciones" },
+      { href: "/#precios", label: "Precios" },
+      { href: SIGNUP_URL, label: "Prueba gratis" },
+    ],
+  },
+  {
+    title: "Cuenta",
+    links: [
+      { href: LOGIN_URL, label: "Iniciar sesión" },
+      { href: `mailto:${CONTACT_EMAIL}`, label: "Contacto" },
+    ],
+  },
+  {
+    title: "Legal",
+    links: [
+      { href: "/terminos", label: "Términos de servicio" },
+      { href: "/privacidad", label: "Privacidad" },
+    ],
+  },
+];
+---
+
+<footer class="border-t border-[var(--content-border)]">
+  <div class="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-[1.4fr_repeat(3,1fr)] lg:px-8">
+    <div>
+      <Image src={lockup} alt="Tekzaya" class="only-light h-7 w-auto" />
+      <Image src={lockupWhite} alt="Tekzaya" class="only-dark h-7 w-auto" />
+      <p class="mt-3 max-w-xs text-sm leading-relaxed text-[var(--content-ink-dim)]">
+        Tickets y mantenimiento en una sola plataforma.
+      </p>
+      <p class="mt-4 max-w-xs text-xs leading-relaxed text-[var(--content-ink-dim)]">
+        Proyecto académico. Los pagos son simulados: no se procesan cobros reales.
+      </p>
+    </div>
+    {
+      COLUMNS.map((column) => (
+        <nav aria-label={column.title}>
+          <h2 class="font-display text-sm font-semibold">{column.title}</h2>
+          <ul class="mt-2">
+            {column.links.map((link) => (
+              <li>
+                <a href={link.href} class="inline-flex min-h-11 items-center text-sm text-[var(--content-ink-dim)] transition-colors hover:text-[var(--content-ink)]">
+                  {link.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ))
+    }
+  </div>
+  <p class="border-t border-[var(--content-border)] px-4 py-5 text-center text-xs text-[var(--content-ink-dim)]">© 2026 Tekzaya</p>
+</footer>

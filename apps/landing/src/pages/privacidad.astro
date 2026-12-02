@@ -1,0 +1,45 @@
+---
+import Legal from "../layouts/Legal.astro";
+import { CONTACT_EMAIL, PLAUSIBLE_DOMAIN } from "../lib/site";
+---
+
+<Legal title="Política de privacidad" description="Qué datos guarda Tekzaya, para qué y cómo pedir que se borren." updated="23 de noviembre de 2026">
+  <h2>1. Qué datos guardamos</h2>
+  <ul>
+    <li>De las personas: nombre, correo, área, rol y, si la sube, una foto de perfil.</li>
+    <li>Del trabajo: los tickets, mensajes, adjuntos, equipos, órdenes de trabajo y reportes que cada empresa crea.</li>
+    <li>De la suscripción: el plan, las facturas de demostración y, de la tarjeta de prueba, solo la marca y los últimos 4 dígitos. Nunca el número completo ni el código de seguridad.</li>
+  </ul>
+
+  <h2>2. Para qué</h2>
+  <p>Solo para que el servicio funcione: mostrar a cada persona lo que le corresponde, enviar los avisos y correos del sistema y medir el uso de cada plan.</p>
+
+  <h2>3. Aislamiento entre empresas</h2>
+  <p>
+    Los datos de cada empresa están separados de los de las demás. El equipo de la plataforma solo entra a un espacio
+    para dar soporte, con un motivo, por 30 minutos y dejando registro en la auditoría de la plataforma y de la empresa.
+  </p>
+
+  <h2>4. Inteligencia artificial</h2>
+  <p>
+    Las funciones de IA envían a un proveedor externo (Google Gemini) el texto necesario para cada acción, por ejemplo el
+    título y la descripción de un ticket. Solo se usa información de la misma empresa y cada función se puede apagar.
+  </p>
+
+  <h2>5. Analítica de esta página</h2>
+  <p>
+    {
+      PLAUSIBLE_DOMAIN
+        ? "Esta página cuenta visitas y clics con Plausible, que no usa cookies ni guarda datos personales."
+        : "Esta página no usa cookies ni herramientas de seguimiento."
+    }
+  </p>
+
+  <h2>6. Cuánto tiempo los guardamos</h2>
+  <p>Mientras el espacio esté activo. Si se cancela, 90 días; después se eliminan.</p>
+
+  <h2>7. Tus derechos</h2>
+  <p>
+    Puedes pedir acceso, corrección o eliminación de tus datos al administrador de tu empresa o escribiéndonos a <a class="font-semibold text-accent-ink hover:underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
+  </p>
+</Legal>

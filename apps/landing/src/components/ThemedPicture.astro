@@ -1,0 +1,40 @@
+---
+import { Picture } from "astro:assets";
+import type { ThemedShot } from "../lib/shots";
+
+interface Props {
+  shot: ThemedShot;
+  alt: string;
+  sizes: string;
+  widths: number[];
+  eager?: boolean;
+  class?: string;
+}
+
+const { shot, alt, sizes, widths, eager = false, class: className = "" } = Astro.props;
+---
+
+<!--
+  Las dos versiones de la imagen, una por tema; el CSS esconde la que no toca
+  (`.only-light`, `.only-dark`). La escondida no se descarga, porque va con carga
+  diferida, ni la lee un lector de pantalla, porque `display: none` la saca.
+-->
+<Picture
+  src={shot.light}
+  alt={alt}
+  formats={["avif", "webp"]}
+  widths={widths}
+  sizes={sizes}
+  loading={eager ? "eager" : "lazy"}
+  fetchpriority={eager ? "high" : "auto"}
+  class={`only-light ${className}`}
+/>
+<Picture
+  src={shot.dark}
+  alt={alt}
+  formats={["avif", "webp"]}
+  widths={widths}
+  sizes={sizes}
+  loading="lazy"
+  class={`only-dark ${className}`}
+/>

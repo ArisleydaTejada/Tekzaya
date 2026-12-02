@@ -1,8 +1,9 @@
-import type { Priority } from "@tekzaya/shared";
+import type { Priority, Role } from "@tekzaya/shared";
 
 export interface SeedArea {
   name: string;
   description: string;
+  /** De la rampa categórica de DESIGN.md: un área es una identidad, no una lectura de estado. */
   color: string;
   categories: string[];
 }
@@ -12,7 +13,7 @@ export const AREAS: SeedArea[] = [
   {
     name: "IT y Sistemas",
     description: "Equipos, accesos, redes y software corporativo.",
-    color: "#6c5ce7",
+    color: "#2f6fcb",
     categories: [
       "Hardware",
       "Software",
@@ -25,25 +26,25 @@ export const AREAS: SeedArea[] = [
   {
     name: "Mantenimiento",
     description: "Instalaciones, mobiliario y servicios generales.",
-    color: "#f5a623",
+    color: "#8a6d1e",
     categories: ["Eléctrico", "Plomería", "Climatización", "Mobiliario", "Limpieza"],
   },
   {
     name: "Recursos Humanos",
     description: "Nómina, permisos y documentación del personal.",
-    color: "#39d98a",
+    color: "#d6449c",
     categories: ["Nómina", "Vacaciones y permisos", "Documentos y constancias", "Beneficios"],
   },
   {
     name: "Ventas",
     description: "Cotizaciones, clientes y comisiones.",
-    color: "#2f6fcb",
+    color: "#0e9c8e",
     categories: ["Cotizaciones", "Clientes", "Comisiones"],
   },
   {
     name: "Marketing",
     description: "Material gráfico, redes sociales y eventos.",
-    color: "#e5484d",
+    color: "#a0522d",
     categories: ["Material gráfico", "Redes sociales", "Eventos"],
   },
   {
@@ -58,7 +59,7 @@ export interface SeedUser {
   name: string;
   email: string;
   areaName: string;
-  role: "employee" | "admin";
+  role: Role;
   isAreaSupervisor?: boolean;
   hasGlobalReadAccess?: boolean;
   away?: { reason: "vacation" | "leave" | "sick" | "other"; days: number };
@@ -113,6 +114,10 @@ export const USERS: SeedUser[] = [
 
   { name: "Valeria Núñez", email: "valeria.nunez@tekzaya.com", areaName: "Finanzas", role: "employee", isAreaSupervisor: true },
   { name: "Tomás Vega", email: "tomas.vega@tekzaya.com", areaName: "Finanzas", role: "employee" },
+
+  // Solicitantes: están en un área pero no la atienden; solo piden y siguen lo suyo.
+  { name: "Lucía Herrera", email: "lucia.herrera@tekzaya.com", areaName: "Ventas", role: "requester" },
+  { name: "Martín Soto", email: "martin.soto@tekzaya.com", areaName: "Finanzas", role: "requester" },
 ];
 
 export interface TicketTemplate {
@@ -360,3 +365,14 @@ export const INCIDENT_TICKETS = [
   "No tengo internet en mi computadora",
   "La red se desconecta cada dos minutos",
 ];
+
+/**
+ * Operador de la consola de plataforma para la demostración (plan SaaS F5). La
+ * clave TOTP es fija para poder agregarla una vez a la aplicación de códigos; la
+ * contraseña es la de todas las cuentas de la semilla.
+ */
+export const DEMO_OPERATOR = {
+  email: "consola@tekzaya.com",
+  name: "Operadora de la demo",
+  totpSecret: "JBSWY3DPEHPK3PXPTEKZAYADEMOCONSO",
+} as const;

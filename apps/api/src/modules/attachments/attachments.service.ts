@@ -7,6 +7,7 @@ import { Types } from "mongoose";
 import { uploadDir } from "../../config/env";
 import { AppError } from "../../middleware/errors";
 import { Attachment } from "../../models/support.models";
+import { requireTenantId } from "../../tenancy/context";
 
 type AllowedMime = (typeof ALLOWED_ATTACHMENT_MIME)[number];
 
@@ -70,9 +71,9 @@ export async function storeUpload(
     );
   }
 
-  await mkdir(uploadDir, { recursive: true });
   const storageKey = `${randomUUID()}`;
-  const target = path.join(uploadDir, storageKey);
+  const target = pathOf(storageKey);
+  await mkdir(path.dirname(target), { recursive: true });
 
   await new Promise<void>((resolve, reject) => {
     const stream = createWriteStream(target);
@@ -102,8 +103,16 @@ export async function storeUpload(
   }
 }
 
+/**
+ * Cada empresa guarda sus archivos en su carpeta (`uploads/<tenantId>/`): se
+ * puede medir lo que ocupa y borrarla entera al dar de baja la empresa.
+ */
+export function tenantUploadDir(): string {
+  return path.join(uploadDir, String(requireTenantId("Archivos")));
+}
+
 export function pathOf(storageKey: string): string {
-  return path.join(uploadDir, storageKey);
+  return path.join(tenantUploadDir(), storageKey);
 }
 
 /**

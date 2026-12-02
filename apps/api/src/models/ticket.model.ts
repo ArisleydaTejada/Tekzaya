@@ -1,5 +1,6 @@
 import { PRIORITIES, TICKET_STATUSES } from "@tekzaya/shared";
 import { model, Schema } from "mongoose";
+import { tenantPlugin } from "../tenancy/tenantPlugin";
 
 const slaSchema = new Schema(
   {
@@ -61,7 +62,7 @@ const aiSchema = new Schema(
 
 const ticketSchema = new Schema(
   {
-    number: { type: Number, required: true, unique: true },
+    number: { type: Number, required: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, required: true },
 
@@ -70,6 +71,12 @@ const ticketSchema = new Schema(
     areaId: { type: Schema.Types.ObjectId, ref: "Area", required: true },
     categoryId: { type: Schema.Types.ObjectId },
     assigneeIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
+
+    // Módulo 2: el equipo afectado y las órdenes de trabajo que salieron del
+    // ticket. Vincular un equipo no es registrar una falla: la falla nace con la
+    // OT correctiva (plan A2).
+    assetId: { type: Schema.Types.ObjectId, ref: "Asset" },
+    workOrderIds: [{ type: Schema.Types.ObjectId, ref: "WorkOrder" }],
 
     status: { type: String, enum: TICKET_STATUSES, default: "open" },
     priority: { type: String, enum: PRIORITIES, default: "medium" },
@@ -124,13 +131,17 @@ const ticketSchema = new Schema(
   { timestamps: true },
 );
 
-ticketSchema.index({ areaId: 1, status: 1 });
-ticketSchema.index({ assigneeIds: 1, status: 1 });
-ticketSchema.index({ requesterId: 1, createdAt: -1 });
-ticketSchema.index({ createdById: 1, createdAt: -1 });
-ticketSchema.index({ areaId: 1, createdAt: -1 });
-ticketSchema.index({ areaId: 1, "sla.resolvedAt": -1 });
-ticketSchema.index({ status: 1, "sla.resolutionDueAt": 1 });
+ticketSchema.index({ tenantId: 1, areaId: 1, status: 1 });
+ticketSchema.index({ tenantId: 1, assigneeIds: 1, status: 1 });
+ticketSchema.index({ tenantId: 1, requesterId: 1, createdAt: -1 });
+ticketSchema.index({ tenantId: 1, createdById: 1, createdAt: -1 });
+ticketSchema.index({ tenantId: 1, areaId: 1, createdAt: -1 });
+ticketSchema.index({ tenantId: 1, areaId: 1, "sla.resolvedAt": -1 });
+ticketSchema.index({ tenantId: 1, status: 1, "sla.resolutionDueAt": 1 });
 ticketSchema.index({ title: "text", description: "text" });
+ticketSchema.index({ tenantId: 1, assetId: 1, createdAt: -1 }, { sparse: true });
 
+// El número es correlativo dentro de cada empresa: la segunda empieza en 1.
+ticketSchema.index({ tenantId: 1, number: 1 }, { unique: true });
+ticketSchema.plugin(tenantPlugin);
 export const Ticket = model("Ticket", ticketSchema, "tickets");

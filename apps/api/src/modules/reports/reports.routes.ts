@@ -1,12 +1,16 @@
 import {
   createReportInput,
+  reportExportAllInput,
   reportQueryInput,
   reportTicketsQuery,
+  reportWorkOrdersQuery,
   updateReportInput,
   type Actor,
   type CreateReportInput,
+  type ReportExportAllInput,
   type ReportQueryInput,
   type ReportTicketsQuery,
+  type ReportWorkOrdersQuery,
   type SavedReportList,
   type UpdateReportInput,
 } from "@tekzaya/shared";
@@ -17,7 +21,8 @@ import { csvFile, sendCsv } from "../tickets/ticket.csv";
 import { routeParam } from "../tickets/ticket.access";
 import { PERIOD_FILE_LABEL, resolveRange } from "../stats/stats.period";
 import { catalogFor } from "./reports.catalog";
-import { chartToCsv, ticketRowsToCsv } from "./reports.csv";
+import { chartTable, chartToCsv, ticketRowsToCsv } from "./reports.csv";
+import { buildXlsx, type XlsxSheet } from "./xlsx";
 import { runWidget } from "./reports.query";
 import {
   createReport,
@@ -28,9 +33,19 @@ import {
   updateReport,
 } from "./reports.saved";
 import { effectivePerspective, resolveListScope, resolveScope } from "./reports.scope";
+import { canReportMaintenance } from "./reports.maintenance";
 import { buildResponse, listTicketsOfPeriod } from "./reports.tickets";
+import { listWorkOrdersOfPeriod } from "./reports.workOrders";
+import { AppError } from "../../middleware/errors";
+import { requireFeature } from "../billing/guard";
 
 const router = Router();
+
+/**
+ * Las plantillas son de todos los planes; armar, guardar y editar reportes
+ * propios, del Profesional en adelante (plan SaaS §4.2).
+ */
+const customReports = requireFeature("customReports");
 
 /**
  * Alcance y ventana, resueltos **desde la sesión** en cada consulta. Es el punto que
@@ -66,7 +81,7 @@ router.get("/reports", async (_req, res) => {
   res.json(response);
 });
 
-router.post("/reports", validateBody(createReportInput), async (req, res) => {
+router.post("/reports", customReports, validateBody(createReportInput), async (req, res) => {
   res.status(201).json(await createReport(req.body as CreateReportInput, res.locals.actor));
 });
 
@@ -88,7 +103,7 @@ router.post("/reports/query", validateBody(reportQueryInput), async (req, res) =
       actor,
       widget: input.widget,
       scope,
-      perspective: effectivePerspective(scope, input.widget.perspective),
+      perspective: effectivePerspective(scope, input.widget.perspective, actor),
       range,
       now: new Date(),
     }),
@@ -102,10 +117,27 @@ router.get("/reports/tickets", validateQuery(reportTicketsQuery), async (_req, r
   const query = res.locals.query as ReportTicketsQuery;
   const { scope, range } = await context(query as never, actor, "list");
   const now = new Date();
-  const perspective = effectivePerspective(scope, undefined);
+  const perspective = effectivePerspective(scope, undefined, actor);
 
   const result = await listTicketsOfPeriod(query, scope, perspective, actor, range, now);
   res.json(buildResponse(result, query, scope, range));
+});
+
+// ── Órdenes de trabajo del período (plan A6) ──────────────────
+
+/**
+ * La lista de debajo de un reporte de mantenimiento. Usa el alcance de las
+ * gráficas, no el de la lista de tickets: no hay conversaciones que leer por
+ * ser del área, y lo que se cuenta arriba es lo que se lista abajo.
+ */
+router.get("/reports/work-orders", validateQuery(reportWorkOrdersQuery), async (_req, res) => {
+  const actor = res.locals.actor as Actor;
+  if (!(await canReportMaintenance(actor))) {
+    throw new AppError(403, "forbidden", "Los reportes de mantenimiento son de las áreas que mantienen equipos");
+  }
+  const query = res.locals.query as ReportWorkOrdersQuery;
+  const { scope, range } = await context(query as never, actor);
+  res.json(await listWorkOrdersOfPeriod(query, scope, range, actor));
 });
 
 /**
@@ -120,7 +152,7 @@ router.get("/reports/tickets/export", validateQuery(reportTicketsQuery), async (
   const result = await listTicketsOfPeriod(
     query,
     scope,
-    effectivePerspective(scope, undefined),
+    effectivePerspective(scope, undefined, actor),
     actor,
     range,
     new Date(),
@@ -144,7 +176,7 @@ router.post("/reports/query/export", validateBody(reportQueryInput), async (req,
     actor,
     widget: input.widget,
     scope,
-    perspective: effectivePerspective(scope, input.widget.perspective),
+    perspective: effectivePerspective(scope, input.widget.perspective, actor),
     range,
     now: new Date(),
   });
@@ -152,11 +184,53 @@ router.post("/reports/query/export", validateBody(reportQueryInput), async (req,
   sendCsv(res, "tekzaya-grafica", csvFile(chartToCsv(result, input.widget.title)));
 });
 
+/**
+ * Todas las gráficas del reporte en un libro de Excel, una hoja por gráfica con su
+ * título arriba y la tabla debajo. La que no se puede calcular conserva su hoja con
+ * una nota en vez de tumbar el archivo entero, igual que en pantalla.
+ */
+router.post("/reports/query/export-xlsx", validateBody(reportExportAllInput), async (req, res) => {
+  const actor = res.locals.actor as Actor;
+  const input = req.body as ReportExportAllInput;
+  const { scope, range } = await context(input as never, actor);
+  const now = new Date();
+
+  const sheets = await Promise.all(
+    input.widgets.map(async (widget): Promise<XlsxSheet> => {
+      try {
+        const result = await runWidget({
+          actor,
+          widget,
+          scope,
+          perspective: effectivePerspective(scope, widget.perspective, actor),
+          range,
+          now,
+        });
+        const { header, rows } = chartTable(result);
+
+        return { name: widget.title, rows: [[widget.title], [], header, ...rows], boldRows: [0, 2] };
+      } catch (cause) {
+        if (!(cause instanceof AppError)) throw cause;
+
+        return { name: widget.title, rows: [[widget.title], ["No se pudo calcular esta gráfica"]], boldRows: [0] };
+      }
+    }),
+  );
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="tekzaya-reporte-${PERIOD_FILE_LABEL[range.period]}-${stamp}.xlsx"`,
+  );
+  res.send(buildXlsx(sheets));
+});
+
 router.get("/reports/:id", async (_req, res) => {
   res.json(await getReport(routeParam(_req.params["id"]), res.locals.actor));
 });
 
-router.put("/reports/:id", validateBody(updateReportInput), async (req, res) => {
+router.put("/reports/:id", customReports, validateBody(updateReportInput), async (req, res) => {
   const updated = await updateReport(
     routeParam(req.params["id"]),
     req.body as UpdateReportInput,
@@ -165,7 +239,7 @@ router.put("/reports/:id", validateBody(updateReportInput), async (req, res) => 
   res.json(updated);
 });
 
-router.post("/reports/:id/duplicate", async (req, res) => {
+router.post("/reports/:id/duplicate", customReports, async (req, res) => {
   res.status(201).json(await duplicateReport(routeParam(req.params["id"]), res.locals.actor));
 });
 

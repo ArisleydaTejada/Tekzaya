@@ -1,19 +1,24 @@
 import {
   ALLOWED_ATTACHMENT_MIME,
+  ASSET_TYPE_LABEL,
+  formatAssetNumber,
   formatTicketNumber,
+  formatWorkOrderNumber,
   isSettledStatus,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_ATTACHMENT_BYTES,
   TICKET_STATUS_LABEL,
+  WORK_ORDER_TYPE_LABEL,
   type Area,
   type Attachment,
   type DuplicateCandidate,
   type MessageView,
   type TicketDetail,
   type TicketStatus,
+  TICKET_STATUSES,
 } from "@tekzaya/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   aiKeys,
@@ -46,6 +51,12 @@ import {
   uploadAttachment,
 } from "../api/tickets";
 import { answerCsat } from "../api/stats";
+import { assetKeys, createWorkOrderFromTicket, linkTicketAsset } from "../api/assets";
+import { AssetPicker } from "../components/AssetPicker";
+import { AssetStatusBadge } from "../components/assets";
+import { WorkOrderStatusBadge } from "../components/workOrders";
+import { RecordCard } from "../components/RecordCard";
+import { ActionButton, ActionLink } from "../components/ActionButton";
 import { useAuth } from "../auth/AuthContext";
 import { useWatchTicket } from "../realtime/RealtimeContext";
 import { Avatar, AvatarStack } from "../components/Avatar";
@@ -62,13 +73,121 @@ import {
   SparkleIcon,
   StarIcon,
   SummaryIcon,
+  WrenchIcon,
   XIcon,
 } from "../components/icons";
+import { AwayTag, LoadBar } from "../components/Workload";
+import { MemberOrderToggle, sortMembers, type MemberOrder } from "../components/MemberOrder";
+import { DropdownMenu, type DropdownItem } from "../components/DropdownMenu";
 import { Modal } from "../components/Modal";
 import { Plate } from "../components/Plate";
 import { formatBytes, formatDateTime, formatWhen } from "../lib/format";
+import { oneOf } from "../lib/oneOf";
+import { useMediaQuery } from "../lib/useMediaQuery";
 
 /** Estados a los que se puede saltar desde el desplegable; el servidor valida el resto. */
+/**
+ * Repite `ALLOWED_TRANSITIONS` de la API (`ticket.lifecycle.ts`) para no ofrecer
+ * lo que el servidor rechazaría.
+ */
+const SEND_AS_TARGETS = ["in_progress", "on_hold", "resolved"] as const satisfies readonly TicketStatus[];
+
+const SEND_AS_FROM: Partial<Record<TicketStatus, readonly TicketStatus[]>> = {
+  open: ["in_progress", "on_hold"],
+  assigned: ["in_progress", "on_hold", "resolved"],
+  in_progress: ["on_hold", "resolved"],
+  on_hold: ["in_progress", "resolved"],
+  reopened: ["in_progress", "on_hold", "resolved"],
+};
+
+function sendAsTargets(current: TicketStatus): TicketStatus[] {
+  const allowed = SEND_AS_FROM[current] ?? [];
+
+  return SEND_AS_TARGETS.filter((status) => allowed.includes(status));
+}
+
+/** «Enviar» con un desplegable para enviar y cambiar el estado a la vez. */
+function SendButton({
+  disabled,
+  pending,
+  targets,
+  onSend,
+  onSendAs,
+}: {
+  disabled: boolean;
+  pending: boolean;
+  targets: TicketStatus[];
+  onSend: () => void;
+  onSendAs: (status: TicketStatus) => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const base = "bg-accent text-xs font-semibold text-white hover:bg-accent-dim disabled:opacity-50";
+
+  if (targets.length === 0) {
+    return (
+      <button onClick={onSend} disabled={disabled} className={`rounded-lg px-3 py-1.5 ${base}`}>
+        {pending ? "Enviando…" : "Enviar"}
+      </button>
+    );
+  }
+
+  return (
+    <div className="relative flex">
+      <button onClick={onSend} disabled={disabled} className={`rounded-l-lg px-3 py-1.5 ${base}`}>
+        {pending ? "Enviando…" : "Enviar"}
+      </button>
+      <button
+        onClick={() => setMenuOpen((v) => !v)}
+        disabled={disabled}
+        aria-label="Enviar y cambiar el estado"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        className={`flex items-center rounded-r-lg border-l border-white/25 px-1.5 ${base}`}
+      >
+        <ChevronDownIcon className={`h-3.5 w-3.5 transition-transform ${menuOpen ? "rotate-180" : ""}`} />
+      </button>
+      {menuOpen && (
+        <>
+          <button
+            className="fixed inset-0 z-40 cursor-default"
+            onClick={() => setMenuOpen(false)}
+            aria-label="Cerrar menú"
+            tabIndex={-1}
+          />
+          <div
+            role="menu"
+            className="absolute bottom-full right-0 z-50 mb-2 w-56 rounded-xl border border-[var(--content-border)] bg-[var(--content-surface)] p-1.5 shadow-[var(--content-shadow)]"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setMenuOpen(false);
+            }}
+          >
+            {targets.map((status) => (
+              <button
+                key={status}
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onSendAs(status);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
+              >
+                <span
+                  className="h-3 w-3 shrink-0 rounded-[3px] border"
+                  style={{ background: `var(--st-${status}-ink)`, borderColor: `var(--st-${status}-border)` }}
+                  aria-hidden="true"
+                />
+                <span>
+                  Enviar como <span className="font-semibold">{TICKET_STATUS_LABEL[status]}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 const STATUS_OPTIONS: TicketStatus[] = [
   "open",
   "assigned",
@@ -84,6 +203,8 @@ export default function TicketDetailPage() {
   const { number = "" } = useParams();
   const queryClient = useQueryClient();
   const { me } = useAuth();
+  // Con la columna lateral a la vista (`xl`), los datos van en ella; si no, plegados bajo la cabecera.
+  const wide = useMediaQuery("(min-width: 80rem)");
 
   // Nada en esta página decide permisos por su cuenta: `ticket.permissions` viene
   // resuelto por el servidor, que es quien vuelve a comprobarlos en cada llamada.
@@ -92,6 +213,7 @@ export default function TicketDetailPage() {
     queryFn: () => getTicketByNumber(number),
     retry: false,
   });
+
   const ticket = ticketQuery.data;
 
   const messagesQuery = useQuery({
@@ -115,10 +237,10 @@ export default function TicketDetailPage() {
   const [resolveOpen, setResolveOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+  const [workOrderOpen, setWorkOrderOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  // La sugerencia se guarda junto al borrador para el que se pidió. Si la
-  // persona sigue escribiendo, deja de coincidir y desaparece sola al pintar:
-  // no hace falta un efecto que la limpie, ni puede quedarse una obsoleta.
+  // La sugerencia va ligada al borrador que la pidió: si el texto cambia, desaparece sola al pintar.
   const [ghostFor, setGhostFor] = useState<{ draft: string; text: string } | null>(null);
 
   const { data: ai } = useQuery({ queryKey: aiKeys.status, queryFn: getAiStatus, staleTime: 60_000 });
@@ -152,6 +274,51 @@ export default function TicketDetailPage() {
     onError: (error) => setActionError(error.message),
   });
 
+  /*
+   * Resolver exige nota pública: si la respuesta sirve (pública, 3 letras o más) es la nota;
+   * si no, se envía y se abre el modal para escribirla.
+   */
+  const sendAs = useMutation({
+    mutationFn: async (status: TicketStatus): Promise<"done" | "needs-note"> => {
+      const body = draft.trim();
+
+      if (status === "resolved" && composerTab === "public" && body.length >= 3) {
+        await updateTicket(ticket!.id, {
+          status,
+          note: body,
+          attachmentIds: files.length ? files.map((file) => file.id) : undefined,
+        });
+
+        return "done";
+      }
+
+      await createMessage(ticket!.id, {
+        type: composerTab,
+        body,
+        attachmentIds: files.map((file) => file.id),
+      });
+
+      if (status === "resolved") return "needs-note";
+      await updateTicket(ticket!.id, { status });
+
+      return "done";
+    },
+    onSuccess: async (result) => {
+      setDraft("");
+      setGhostFor(null);
+      setFiles([]);
+      setActionError(null);
+      await refresh();
+
+      if (result === "needs-note") setResolveOpen(true);
+    },
+    onError: async (error) => {
+      setActionError(error.message);
+      // El mensaje pudo salir aunque fallara el cambio de estado.
+      await refresh();
+    },
+  });
+
   const patch = useMutation({
     mutationFn: (input: Parameters<typeof updateTicket>[1]) => updateTicket(ticket!.id, input),
     onSuccess: async () => {
@@ -160,6 +327,16 @@ export default function TicketDetailPage() {
     },
     onError: (error) => setActionError(error.message),
   });
+
+  // Cambiar el estado desde el desplegable es un clic: durante unos segundos se puede deshacer.
+  const [statusUndo, setStatusUndo] = useState<{ from: TicketStatus; to: TicketStatus } | null>(null);
+
+  useEffect(() => {
+    if (!statusUndo) return;
+    const timer = window.setTimeout(() => setStatusUndo(null), 8000);
+
+    return () => window.clearTimeout(timer);
+  }, [statusUndo]);
 
   const take = useMutation({
     mutationFn: () => takeTicket(ticket!.id),
@@ -179,6 +356,16 @@ export default function TicketDetailPage() {
   const unmerge = useMutation({
     mutationFn: (duplicateId: string) => unmergeTicket(ticket!.id, { duplicateId }),
     onSuccess: refresh,
+    onError: (error) => setActionError(error.message),
+  });
+
+  // Plan A2: el equipo afectado. Lo que cambia aquí también cambia su ficha.
+  const linkAsset = useMutation({
+    mutationFn: (assetId: string | null) => linkTicketAsset(ticket!.id, { assetId }),
+    onSuccess: async () => {
+      setActionError(null);
+      await refresh();
+    },
     onError: (error) => setActionError(error.message),
   });
 
@@ -217,12 +404,7 @@ export default function TicketDetailPage() {
     onError: (error) => setFileError(error.message),
   });
 
-  /*
-   * IA-4, a petición. Antes se preguntaba sola tras 600 ms de pausa al teclear,
-   * que es una llamada por frase escrita y media cuota diaria en una tarde. Ahora
-   * la continuación la pide el botón «Sugerir» del redactor, o Ctrl+Espacio para
-   * quien no quiera soltar el teclado (spec §6.3).
-   */
+  /* IA-4 solo a petición («Sugerir» o Ctrl+Espacio): preguntar en cada pausa gastaba la cuota (spec §6.3). */
   const aiCompletes = Boolean(ai?.configured && ai.enabled.autocomplete);
   const ticketId = ticket?.id;
   const canGhost = Boolean(ticket?.permissions.viewInternalNotes);
@@ -256,18 +438,45 @@ export default function TicketDetailPage() {
     return (
       <Plate className="flex flex-col items-center gap-3 py-16 text-center">
         <p className="text-sm text-[var(--content-ink-dim)]">No encontramos el ticket {number}.</p>
-        <Link
-          to="/tickets"
-          className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white"
-        >
-          Volver a tickets
-        </Link>
+        <ActionLink to="/tickets">Volver a tickets</ActionLink>
       </Plate>
     );
   }
 
   const permissions = ticket.permissions;
   const isAgentView = permissions.viewInternalNotes;
+  const canResolve = permissions.changeStatus && (SEND_AS_FROM[ticket.status] ?? []).includes("resolved");
+
+  // La cabecera se queda en asignar, estado y resolver; lo ocasional va en "Más".
+  const moreActions: DropdownItem[] = [
+    ...(permissions.transfer
+      ? [{ label: "Transferir a otra área…", icon: <ArrowRightIcon className="h-4 w-4" />, onSelect: () => setTransferOpen(true) }]
+      : []),
+    ...(isAgentView && ai?.configured && ai.enabled.classify
+      ? [
+          {
+            label: classify.isPending ? "Clasificando…" : "Clasificar con IA",
+            icon: <SparkleIcon className="h-4 w-4" />,
+            disabled: classify.isPending,
+            onSelect: () => classify.mutate(),
+          },
+        ]
+      : []),
+    ...(permissions.merge
+      ? [{ label: "Fusionar duplicados…", icon: <MergeIcon className="h-4 w-4" />, onSelect: () => setMergeOpen(true) }]
+      : []),
+    ...(isAgentView && ai?.configured && ai.enabled.detectIncidents
+      ? [
+          {
+            label: findIncident.isPending ? "Buscando incidente…" : "Buscar incidente",
+            icon: <AlertIcon className="h-4 w-4" />,
+            disabled: findIncident.isPending,
+            onSelect: () => findIncident.mutate(),
+          },
+        ]
+      : []),
+  ];
+
   // El reloj del SLA paró: ni cuenta atrás ni colores de alerta (spec §5.3).
   const settled = isSettledStatus(ticket.status);
   const canWrite = permissions.replyPublicly || permissions.writeInternalNote;
@@ -276,24 +485,79 @@ export default function TicketDetailPage() {
   function addFiles(list: FileList | null) {
     setFileError(null);
     let room = MAX_ATTACHMENTS_PER_MESSAGE - files.length;
+
     for (const file of Array.from(list ?? [])) {
       if (room <= 0) {
         setFileError(`Máximo ${MAX_ATTACHMENTS_PER_MESSAGE} archivos`);
         break;
       }
+
       if (file.size > MAX_ATTACHMENT_BYTES) {
         setFileError(`«${file.name}» supera los 10 MB`);
         continue;
       }
+
       room -= 1;
       upload.mutate(file);
     }
   }
 
+  const detailRows = (
+    <>
+      <DetailRow label="Solicitante" value={ticket.requester.name} />
+      {requesterArea && (
+        <DetailRow label="Área del solicitante" value={<AreaTag area={requesterArea} />} />
+      )}
+      {ticket.createdBy.id !== ticket.requester.id && (
+        <DetailRow label="Registrado por" value={ticket.createdBy.name} />
+      )}
+      {ticket.additionalRequesters.length > 0 && (
+        <DetailRow
+          label="También lo reportaron"
+          value={ticket.additionalRequesters.map((person) => person.name).join(", ")}
+        />
+      )}
+      <DetailRow label="Área" value={<AreaTag area={ticket.area} />} />
+      <DetailRow label="Categoría" value={ticket.categoryName ?? "Sin categoría"} />
+      <DetailRow
+        label="Responsables"
+        value={
+          ticket.assignees.length ? (
+            <AvatarStack users={ticket.assignees} max={5} />
+          ) : (
+            <span className="text-[var(--content-ink-dim)]">Sin asignar</span>
+          )
+        }
+      />
+      <DetailRow label="Creado" value={formatWhen(ticket.createdAt)} />
+      {ticket.sla.firstResponseAt && (
+        <DetailRow label="1.ª respuesta" value={formatWhen(ticket.sla.firstResponseAt)} />
+      )}
+      <DetailRow
+        label="SLA respuesta"
+        value={<SlaTag state={ticket.responseState} status={ticket.status} />}
+      />
+      <DetailRow
+        label="SLA resolución"
+        value={<SlaTag state={ticket.resolutionState} status={ticket.status} />}
+      />
+      {/* "Vence" solo tiene sentido mientras falte por vencer. */}
+      <DetailRow
+        label={settled ? "Cerrado" : "Vence"}
+        value={formatDateTime(
+          settled ? (ticket.sla.settledAt ?? ticket.resolutionDueAt) : ticket.resolutionDueAt,
+        )}
+      />
+    </>
+  );
+
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="min-w-0 space-y-4">
-        <Plate className="p-5">
+      <div className="min-w-0">
+        {/* Una sola tarjeta: cabecera, datos (sin columna lateral), resumen y conversación,
+            separados por líneas. Antes eran tarjetas sueltas que se leían como cosas aparte. */}
+        <Plate className="divide-y divide-[var(--content-border)]">
+        <div className="p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="font-display text-xs tabular text-[var(--content-ink-dim)]">
@@ -315,9 +579,20 @@ export default function TicketDetailPage() {
                   </span>
                 )}
                 <PriorityBadge priority={ticket.priority} />
-                {/* El margen del SLA, en ficha: "-4h" dice más rápido que
-                    "Resolución hace 4 h" que se va tarde, y el detalle de cada
-                    plazo se abre al pasar por encima. */}
+                {/* Lo que hizo la IA queda a la vista del equipo: el área la eligió ella y con
+                    qué seguridad. Solo si la persona la mantuvo; si la cambió, ya no es su elección. */}
+                {isAgentView &&
+                  ticket.ai?.suggestedAreaId === ticket.area.id &&
+                  ticket.ai.areaConfidence !== undefined && (
+                    <span
+                      title="El área de este ticket la propuso la IA al crearlo"
+                      className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent-ink"
+                    >
+                      <SparkleIcon className="h-3 w-3" aria-hidden="true" />
+                      Área por IA · {Math.round(ticket.ai.areaConfidence * 100)}%
+                    </span>
+                  )}
+                {/* El margen del SLA en ficha ("-4h"); el detalle de cada plazo se abre al pasar por encima. */}
                 <SlaTimeline sla={ticket.sla} status={ticket.status} />
               </div>
             </div>
@@ -351,59 +626,29 @@ export default function TicketDetailPage() {
                   Asignar
                 </button>
               )}
-              {permissions.transfer && (
-                <button
-                  onClick={() => setTransferOpen(true)}
-                  className="flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] px-3 py-1.5 text-xs font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
-                >
-                  <ArrowRightIcon className="h-3.5 w-3.5" /> Transferir
-                </button>
-              )}
-              {permissions.merge && (
-                <button
-                  onClick={() => setMergeOpen(true)}
-                  className="flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] px-3 py-1.5 text-xs font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
-                >
-                  <MergeIcon className="h-3.5 w-3.5" /> Fusionar…
-                </button>
-              )}
-              {/* Las dos acciones de IA que trabajan sobre un ticket ya creado.
-                  Ninguna corre sola: el alta no gasta cuota (spec §6.3). */}
-              {isAgentView && ai?.configured && ai.enabled.classify && (
-                <button
-                  onClick={() => classify.mutate()}
-                  disabled={classify.isPending}
-                  title="La IA propone categoría y prioridad para este ticket"
-                  className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent-ink hover:bg-accent/15 disabled:opacity-50"
-                >
-                  <SparkleIcon className={`h-3.5 w-3.5 ${classify.isPending ? "animate-pulse" : ""}`} />
-                  {classify.isPending ? "Clasificando…" : "Clasificar con IA"}
-                </button>
-              )}
-              {isAgentView && ai?.configured && ai.enabled.detectIncidents && (
-                <button
-                  onClick={() => findIncident.mutate()}
-                  disabled={findIncident.isPending}
-                  title="Busca si varios tickets recientes describen el mismo problema"
-                  className="flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] px-3 py-1.5 text-xs font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)] disabled:opacity-50"
-                >
-                  <AlertIcon className="h-3.5 w-3.5" />
-                  {findIncident.isPending ? "Buscando…" : "Buscar incidente"}
-                </button>
-              )}
+              {/* Lo que se usa de vez en cuando va en "Más": la cabecera se queda en
+                  las decisiones de cada día y el botón de resolver no compite. */}
+              {moreActions.length > 0 && <DropdownMenu label="Más acciones" text="Más" items={moreActions} />}
               {permissions.changeStatus && (
                 <select
                   aria-label="Estado del ticket"
                   value={ticket.status}
                   onChange={(event) => {
-                    const next = event.target.value as TicketStatus;
+                    const next = oneOf(TICKET_STATUSES, event.target.value);
+
+                    if (!next) return;
+
                     if (next === "resolved") {
                       setResolveOpen(true);
+
                       return;
                     }
-                    patch.mutate({ status: next });
+
+                    const previous = ticket.status;
+
+                    patch.mutate({ status: next }, { onSuccess: () => setStatusUndo({ from: previous, to: next }) });
                   }}
-                  className="rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-2.5 py-1.5 text-xs text-[var(--content-ink)]"
+                  className="rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2.5 py-1.5 text-xs text-[var(--content-ink)]"
                 >
                   {STATUS_OPTIONS.map((status) => (
                     <option key={status} value={status}>
@@ -412,9 +657,32 @@ export default function TicketDetailPage() {
                   ))}
                 </select>
               )}
+              {/* Resolver es el cierre del trabajo: botón propio en vez de una opción
+                  más del desplegable. Abre el modal que pide la nota para el solicitante. */}
+              {canResolve && (
+                <button
+                  onClick={() => setResolveOpen(true)}
+                  className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-dim"
+                >
+                  <CheckIcon className="h-3.5 w-3.5" /> Resolver
+                </button>
+              )}
             </div>
           </div>
 
+          {statusUndo && (
+            <p role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]">
+              Estado cambiado a «{TICKET_STATUS_LABEL[statusUndo.to]}».
+              <ActionButton
+                onClick={() => {
+                  patch.mutate({ status: statusUndo.from });
+                  setStatusUndo(null);
+                }}
+              >
+                Deshacer
+              </ActionButton>
+            </p>
+          )}
           {actionError && (
             <p
               role="alert"
@@ -423,13 +691,33 @@ export default function TicketDetailPage() {
               {actionError}
             </p>
           )}
-        </Plate>
-
-        {isAgentView && ai?.configured && ai.enabled.summary && (
+            {isAgentView && ai?.configured && ai.enabled.summary && (
           <SummaryPanel ticketId={ticket.id} />
         )}
+        </div>
 
-        <Plate className="p-4">
+        {/* Sin columna lateral, los datos irían tras toda la conversación: suben aquí, plegados, con lo que más se consulta a la vista. */}
+        {!wide && (
+            <details className="group text-sm">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5 [&::-webkit-details-marker]:hidden">
+                <span className="font-medium text-[var(--content-ink)]">Detalles</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <SlaTag state={ticket.resolutionState} status={ticket.status} />
+                  {ticket.assignees.length ? (
+                    <AvatarStack users={ticket.assignees} />
+                  ) : (
+                    <span className="text-xs text-[var(--content-ink-dim)]">Sin asignar</span>
+                  )}
+                  <ChevronDownIcon className="h-4 w-4 shrink-0 text-[var(--content-ink-dim)] transition-transform group-open:rotate-180" />
+                </span>
+              </summary>
+              <div className="space-y-3 border-t border-[var(--content-border)] px-5 pb-4 pt-3">{detailRows}</div>
+            </details>
+        )}
+
+      
+
+        <div className="p-5">
           {messagesQuery.isLoading ? (
             <p className="text-sm text-[var(--content-ink-dim)]">Cargando la conversación…</p>
           ) : (
@@ -480,10 +768,10 @@ export default function TicketDetailPage() {
               )}
 
               <div
-                className={`rounded-xl border p-3 ${
+                className={`rounded-xl border p-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25 ${
                   composerTab === "internal"
-                    ? "border-amber/40 bg-amber/10"
-                    : "border-[var(--content-border)] bg-[var(--content-bg)]"
+                    ? "border-amber/70 bg-amber/10"
+                    : "border-[var(--field-border)] bg-[var(--content-bg)]"
                 }`}
               >
                 <div className="relative">
@@ -524,7 +812,7 @@ export default function TicketDetailPage() {
                   )}
                 </div>
                 {ghost && (
-                  <p className="mt-1 text-[10px] text-[var(--content-ink-dim)]">
+                  <p className="mt-1 text-xs text-[var(--content-ink-dim)]">
                     Tab para aceptar · Esc para descartar
                   </p>
                 )}
@@ -532,16 +820,10 @@ export default function TicketDetailPage() {
                 {/* La IA solo continúa la frase si se le pide: ni un token por
                     el mero hecho de estar escribiendo. */}
                 {aiCompletes && canGhost && (
-                  <button
-                    type="button"
-                    onClick={askForCompletion}
-                    disabled={ghosting}
-                    title="Ctrl + Espacio"
-                    className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-accent-ink hover:underline disabled:opacity-50"
-                  >
+                  <ActionButton onClick={askForCompletion} disabled={ghosting} title="Ctrl + Espacio" className="mt-1">
                     <SparkleIcon className={`h-3 w-3 ${ghosting ? "animate-pulse" : ""}`} />
                     {ghosting ? "Pensando…" : "Sugerir continuación"}
-                  </button>
+                  </ActionButton>
                 )}
 
                 {files.length > 0 && (
@@ -587,67 +869,32 @@ export default function TicketDetailPage() {
                       }}
                     />
                   </label>
-                  <button
-                    onClick={() => send.mutate()}
-                    disabled={draft.trim().length === 0 || send.isPending}
-                    className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-dim disabled:opacity-50"
-                  >
-                    {send.isPending ? "Enviando…" : "Enviar"}
-                  </button>
+                  <SendButton
+                    disabled={draft.trim().length === 0 || send.isPending || sendAs.isPending}
+                    pending={send.isPending || sendAs.isPending}
+                    targets={permissions.changeStatus ? sendAsTargets(ticket.status) : []}
+                    onSend={() => send.mutate()}
+                    onSendAs={(status) => sendAs.mutate(status)}
+                  />
                 </div>
               </div>
             </div>
           )}
+        </div>
         </Plate>
       </div>
 
       <div className="space-y-4">
-        <Plate className="space-y-3 p-4 text-sm">
-          <DetailRow label="Solicitante" value={ticket.requester.name} />
-          {requesterArea && (
-            <DetailRow label="Área del solicitante" value={<AreaTag area={requesterArea} />} />
-          )}
-          {ticket.createdBy.id !== ticket.requester.id && (
-            <DetailRow label="Registrado por" value={ticket.createdBy.name} />
-          )}
-          {ticket.additionalRequesters.length > 0 && (
-            <DetailRow
-              label="También lo reportaron"
-              value={ticket.additionalRequesters.map((person) => person.name).join(", ")}
-            />
-          )}
-          <DetailRow label="Área" value={<AreaTag area={ticket.area} />} />
-          <DetailRow label="Categoría" value={ticket.categoryName ?? "Sin categoría"} />
-          <DetailRow
-            label="Responsables"
-            value={
-              ticket.assignees.length ? (
-                <AvatarStack users={ticket.assignees} max={5} />
-              ) : (
-                <span className="text-[var(--content-ink-dim)]">Sin asignar</span>
-              )
-            }
-          />
-          <DetailRow label="Creado" value={formatWhen(ticket.createdAt)} />
-          {ticket.sla.firstResponseAt && (
-            <DetailRow label="1.ª respuesta" value={formatWhen(ticket.sla.firstResponseAt)} />
-          )}
-          <DetailRow
-            label="SLA respuesta"
-            value={<SlaTag state={ticket.responseState} status={ticket.status} />}
-          />
-          <DetailRow
-            label="SLA resolución"
-            value={<SlaTag state={ticket.resolutionState} status={ticket.status} />}
-          />
-          {/* "Vence" solo tiene sentido mientras falte por vencer. */}
-          <DetailRow
-            label={settled ? "Cerrado" : "Vence"}
-            value={formatDateTime(
-              settled ? (ticket.sla.settledAt ?? ticket.resolutionDueAt) : ticket.resolutionDueAt,
-            )}
-          />
-        </Plate>
+        {wide && <Plate className="space-y-3 p-4 text-sm">{detailRows}</Plate>}
+
+        <AssetCard
+          ticket={ticket}
+          busy={linkAsset.isPending}
+          onLink={() => setAssetPickerOpen(true)}
+          onUnlink={() => linkAsset.mutate(null)}
+          onConvert={() => setWorkOrderOpen(true)}
+          onResolve={() => setResolveOpen(true)}
+        />
 
         {isAgentView && ticket.ai?.incident?.status === "detected" && (
           <Plate className="border-amber/40 bg-amber/10 p-4 text-sm">
@@ -660,11 +907,9 @@ export default function TicketDetailPage() {
               no fusiona nada por su cuenta.
             </p>
             {permissions.manageAssignees && (
-              <div className="mt-2 flex flex-wrap gap-3 text-xs">
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
                 {permissions.merge && (
-                  <button onClick={() => setMergeOpen(true)} className="text-accent-ink hover:underline">
-                    Ver tickets del incidente
-                  </button>
+                  <ActionButton onClick={() => setMergeOpen(true)}>Ver tickets del incidente</ActionButton>
                 )}
                 <button
                   onClick={() => dismiss.mutate()}
@@ -680,9 +925,7 @@ export default function TicketDetailPage() {
 
         {(ticket.mergedInto || ticket.mergedTickets.length > 0) && (
           <Plate className="p-4 text-sm">
-            <p className="mb-2 font-display text-xs font-semibold uppercase tracking-wide text-[var(--content-ink)]">
-              Duplicados
-            </p>
+            <h2 className="mb-2 font-display text-sm font-semibold text-[var(--content-ink)]">Duplicados</h2>
 
             {/* Este ticket es el absorbido: lo único que hace falta es el camino
                 de vuelta al principal, donde sigue la conversación. */}
@@ -705,9 +948,7 @@ export default function TicketDetailPage() {
               </div>
             )}
 
-            {/* Este ticket es el principal: de cada duplicado se muestra la
-                ficha, no solo el número. Quien atiende tiene que saber quién lo
-                reportó y qué contaba sin abrir otra pestaña (spec §7.5.1). */}
+            {/* De cada duplicado se muestra la ficha, no solo el número, para no abrir otra pestaña (spec §7.5.1). */}
             <ul className="space-y-2">
               {ticket.mergedTickets.map((merged) => (
                 <li
@@ -725,13 +966,9 @@ export default function TicketDetailPage() {
                       <span className="text-[var(--content-ink)]">{merged.title}</span>
                     </Link>
                     {permissions.unmerge && (
-                      <button
-                        onClick={() => unmerge.mutate(merged.id)}
-                        disabled={unmerge.isPending}
-                        className="shrink-0 text-xs text-[var(--content-ink-dim)] underline hover:text-[var(--content-ink)] disabled:opacity-50"
-                      >
+                      <ActionButton onClick={() => unmerge.mutate(merged.id)} disabled={unmerge.isPending}>
                         Separar
-                      </button>
+                      </ActionButton>
                     )}
                   </div>
                   {merged.description && (
@@ -739,7 +976,7 @@ export default function TicketDetailPage() {
                       {merged.description}
                     </p>
                   )}
-                  <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-[var(--content-ink-dim)]">
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-[var(--content-ink-dim)]">
                     {merged.requesterName && <span>{merged.requesterName}</span>}
                     {merged.createdAt && <span>· creado {formatWhen(merged.createdAt)}</span>}
                     {merged.mergedAt && <span>· fusionado {formatWhen(merged.mergedAt)}</span>}
@@ -751,9 +988,7 @@ export default function TicketDetailPage() {
         )}
 
         <Plate className="p-4 text-sm">
-          <p className="mb-2 font-display text-xs font-semibold uppercase tracking-wide text-[var(--content-ink)]">
-            Historial
-          </p>
+          <h2 className="mb-2 font-display text-sm font-semibold text-[var(--content-ink)]">Historial</h2>
           <ul className="space-y-2 text-xs text-[var(--content-ink-dim)]">
             {ticket.history.map((entry, index) => (
               <li key={`${entry.status}-${index}`}>
@@ -794,19 +1029,31 @@ export default function TicketDetailPage() {
         ticket={ticket}
         onDone={refresh}
       />
+
+      <AssetPicker
+        open={assetPickerOpen}
+        onClose={() => setAssetPickerOpen(false)}
+        ticketId={ticket.id}
+        onPick={(asset) => linkAsset.mutate(asset.id)}
+        {...(ticket.asset ? { selectedId: ticket.asset.id } : {})}
+      />
+
+      <WorkOrderModal
+        open={workOrderOpen}
+        onClose={() => setWorkOrderOpen(false)}
+        ticket={ticket}
+        onDone={async () => {
+          await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: assetKeys.all })]);
+        }}
+      />
     </div>
   );
 }
 
 
 /**
- * IA-3, a petición. El panel no pide nada al abrirse el ticket: mientras nadie
- * pulse «Ver resumen del ticket» no se gasta ni una llamada al modelo, que es
- * justo lo que hace sostenible la cuota gratuita (spec §6.3).
- *
- * Una vez pedido, el resumen guardado en el ticket se reutiliza hasta que la
- * conversación avanza tres mensajes; «Regenerar» fuerza uno nuevo. Si no llega
- * ninguno, el panel lo dice y no pasa nada más.
+ * IA-3 solo a petición, para cuidar la cuota gratuita (spec §6.3). El resumen se reutiliza
+ * hasta que la conversación avanza tres mensajes; «Regenerar» fuerza uno nuevo.
  */
 function SummaryPanel({ ticketId }: { ticketId: string }) {
   const queryClient = useQueryClient();
@@ -828,19 +1075,16 @@ function SummaryPanel({ ticketId }: { ticketId: string }) {
   // un resumen que todavía no existe.
   if (!requested) {
     return (
-      <Plate className="p-4">
-        <button
-          onClick={() => setRequested(true)}
-          className="flex items-center gap-2 text-sm font-medium text-accent-ink hover:underline"
-        >
-          <SummaryIcon /> Ver resumen del ticket
-        </button>
-      </Plate>
+      <div className="mt-4">
+        <ActionButton onClick={() => setRequested(true)}>
+          <SummaryIcon className="h-3.5 w-3.5" /> Ver resumen del ticket
+        </ActionButton>
+      </div>
     );
   }
 
   return (
-    <Plate className="p-4">
+    <div className="mt-4">
       <div className="flex items-center justify-between gap-2">
         <button
           onClick={() => setOpen((value) => !value)}
@@ -876,7 +1120,7 @@ function SummaryPanel({ ticketId }: { ticketId: string }) {
             : (data?.summary ?? "La IA no devolvió resumen. Pulsa «Regenerar» para reintentarlo.")}
         </p>
       )}
-    </Plate>
+    </div>
   );
 }
 
@@ -892,12 +1136,11 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
 function MessageBubble({ message, meId }: { message: MessageView; meId?: string }) {
   if (message.type === "system") {
     const event = message.systemEvent;
+
     return (
       <li className="flex justify-center">
-        <span className="rounded-full bg-[var(--content-bg)] px-3 py-1 text-[11px] text-[var(--content-ink-dim)]">
-          {/* La conversación del principal incluye los eventos de los duplicados
-              que absorbió. Sin decir de cuál viene, un «Este ticket se fusionó
-              con…» leído aquí parece hablar del que se está mirando. */}
+        <span className="rounded-full bg-[var(--content-bg)] px-3 py-1 text-xs text-[var(--content-ink-dim)]">
+          {/* Incluye eventos de los duplicados absorbidos; sin decir de cuál vienen, parecerían de este ticket. */}
           {message.fromTicket && (
             <span className="font-display tabular">
               {formatTicketNumber(message.fromTicket.number)} ·{" "}
@@ -912,13 +1155,8 @@ function MessageBubble({ message, meId }: { message: MessageView; meId?: string 
   const internal = message.type === "internal";
 
   /*
-   * Lo propio va a la derecha y con color; lo de los demás, a la izquierda y en
-   * gris. Es la gramática de cualquier conversación, y ahorra leer el nombre
-   * para saber quién habla.
-   *
-   * La nota interna no entra en ese reparto de color: es amarilla porque el
-   * solicitante no la lee, y esa advertencia pesa más que saber de quién es. Lo
-   * propio se reconoce igual por el lado, que es lo que el ojo mira primero.
+   * Lo propio a la derecha y con color; lo ajeno a la izquierda y en gris. La nota interna va
+   * en amarillo porque el solicitante no la lee, y eso pesa más que el autor.
    */
   const mine = Boolean(message.author && message.author.id === meId);
   const own = mine && !internal;
@@ -948,7 +1186,12 @@ function MessageBubble({ message, meId }: { message: MessageView; meId?: string 
               <LockIcon className="h-3 w-3" /> Interna
             </span>
           )}
-          <span className={`text-xs ${own ? "text-white/70" : "text-[var(--content-ink-dim)]"}`}>
+          {/* Sobre el ámbar de la nota interna el gris tenue no contrasta en tema oscuro. */}
+          <span
+            className={`text-xs ${
+              own ? "text-white/70" : internal ? "text-[var(--content-ink)]" : "text-[var(--content-ink-dim)]"
+            }`}
+          >
             {formatWhen(message.createdAt)}
           </span>
           {/* Viene de un duplicado absorbido: se lee aquí, pero vive allí. */}
@@ -958,7 +1201,9 @@ function MessageBubble({ message, meId }: { message: MessageView; meId?: string 
               className={`rounded-full border px-1.5 py-0.5 text-[10px] ${
                 own
                   ? "border-white/30 text-white/80 hover:text-white"
-                  : "border-[var(--content-border)] text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
+                  : internal
+                    ? "border-[var(--content-border)] text-[var(--content-ink)]"
+                    : "border-[var(--content-border)] text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
               }`}
             >
               Original de {formatTicketNumber(message.fromTicket.number)}
@@ -999,6 +1244,7 @@ function MessageBubble({ message, meId }: { message: MessageView; meId?: string 
 
 function describeEvent(event: MessageView["systemEvent"]): string {
   if (!event) return "Actualización";
+
   switch (event.kind) {
     case "status_changed":
       return `Estado: ${label(event.from)} → ${label(event.to)}${event.reason ? ` · ${event.reason}` : ""}`;
@@ -1020,15 +1266,356 @@ function describeEvent(event: MessageView["systemEvent"]): string {
       return `${event.to} pidió unirse${event.reason ? ` · ${event.reason}` : ""}`;
     case "csat_answered":
       return `El solicitante calificó la atención con ${event.to}${event.reason ? ` · "${event.reason}"` : ""}`;
+    case "asset_linked":
+      return event.from ? `Equipo cambiado: ${event.from} → ${event.to}` : `Equipo vinculado: ${event.to}`;
+    case "asset_unlinked":
+      return `Equipo desvinculado${event.from ? `: ${event.from}` : ""}`;
+    case "work_order_created":
+      return `Se abrió la orden de trabajo ${event.to} para el equipo`;
+    case "work_order_completed":
+      return `La orden de trabajo ${event.to} se completó`;
+    case "work_order_cancelled":
+      return `La orden de trabajo ${event.to} se canceló${event.reason ? ` · ${event.reason}` : ""}`;
     default:
       return "Actualización";
   }
 }
 
 function label(status?: string): string {
-  return status && status in TICKET_STATUS_LABEL
-    ? TICKET_STATUS_LABEL[status as TicketStatus]
-    : (status ?? "");
+  const known = oneOf(TICKET_STATUSES, status);
+
+  return known ? TICKET_STATUS_LABEL[known] : (status ?? "");
+}
+
+// Equipo afectado (plan A2)
+
+/**
+ * Las averías del equipo solo las ve el área que lo mantiene. Sin equipo,
+ * a quien puede vincularlo se le ofrece un enlace.
+ */
+function AssetCard({
+  ticket,
+  busy,
+  onLink,
+  onUnlink,
+  onConvert,
+  onResolve,
+}: {
+  ticket: TicketDetail;
+  busy: boolean;
+  onLink: () => void;
+  onUnlink: () => void;
+  onConvert: () => void;
+  onResolve: () => void;
+}) {
+  const { asset, workOrders = [], permissions } = ticket;
+
+  if (!asset) {
+    if (!permissions.linkAsset) return null;
+
+    return (
+      <Plate className="p-4">
+        <ActionButton onClick={onLink} disabled={busy}>
+          <WrenchIcon className="h-3.5 w-3.5" /> Vincular un equipo
+        </ActionButton>
+      </Plate>
+    );
+  }
+
+  const openOrder = workOrders.some((order) => order.status !== "completed" && order.status !== "cancelled");
+  // La OT terminó y el ticket sigue abierto: se sugiere resolverlo, pero no se
+  // resuelve solo, porque resolver exige una nota para el solicitante (plan A2).
+  const finished = !openOrder ? workOrders.filter((order) => order.status === "completed").at(-1) : undefined;
+  const suggestResolve = Boolean(finished) && permissions.changeStatus && !isSettledStatus(ticket.status);
+
+  // El área del ticket no es la que mantiene el equipo: la OT no la puede abrir
+  // ella. Se dice qué hacer en vez de esconder el botón sin explicación.
+  const otherArea =
+    permissions.viewInternalNotes &&
+    !permissions.createWorkOrder &&
+    !openOrder &&
+    asset.status !== "retired" &&
+    asset.area.id !== ticket.area.id;
+
+  return (
+    <Plate role="region" aria-labelledby="equipo-afectado" className="space-y-3 p-4 text-sm">
+      <h2 id="equipo-afectado" className="font-display text-sm font-semibold text-[var(--content-ink)]">
+        Equipo afectado
+      </h2>
+
+      {/* Entera es el enlace al equipo, si quien mira lo puede abrir. */}
+      <RecordCard to={asset.canOpen ? `/activos/${formatAssetNumber(asset.number)}` : undefined}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-display text-xs tabular text-[var(--content-ink-dim)]">
+              {formatAssetNumber(asset.number)}
+            </p>
+            <p className="font-medium text-[var(--content-ink)]">{asset.name}</p>
+          </div>
+          <AssetStatusBadge status={asset.status} />
+        </div>
+        <p className="mt-1 text-xs text-[var(--content-ink-dim)]">
+          {ASSET_TYPE_LABEL[asset.type]} · {asset.location}
+        </p>
+        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-[var(--content-ink-dim)]">
+          Lo mantiene <AreaTag area={asset.area} />
+        </p>
+      </RecordCard>
+
+      {asset.recentFailures && (
+        <div>
+          <p className="mb-1 text-xs font-medium text-[var(--content-ink-dim)]">Últimas averías</p>
+          {asset.recentFailures.length === 0 ? (
+            <p className="text-xs text-[var(--content-ink-dim)]">Sin averías registradas.</p>
+          ) : (
+            <ul className="space-y-1 text-xs">
+              {asset.recentFailures.map((failure) => (
+                <li key={`${failure.at}-${failure.workOrder?.id ?? ""}`} className="flex justify-between gap-2">
+                  <span className="min-w-0 truncate text-[var(--content-ink)]" title={failure.title}>
+                    {failure.title}
+                  </span>
+                  <span className="shrink-0 text-[var(--content-ink-dim)]">
+                    {failure.workOrder && (
+                      <span className="font-display tabular">{formatWorkOrderNumber(failure.workOrder.number)} · </span>
+                    )}
+                    {formatWhen(failure.at)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {workOrders.length > 0 && (
+        <div>
+          <p className="mb-1 text-xs font-medium text-[var(--content-ink-dim)]">Órdenes de trabajo</p>
+          {/* Una tarjeta por orden, como la del equipo: la API solo manda las que
+              quien mira puede abrir, así que todas son enlace. */}
+          <ul className="space-y-2">
+            {workOrders.map((order) => (
+              <li key={order.id}>
+                <RecordCard to={`/ordenes/${formatWorkOrderNumber(order.number)}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-display text-xs tabular text-[var(--content-ink-dim)]">
+                        {formatWorkOrderNumber(order.number)}
+                      </p>
+                      <p className="font-medium text-[var(--content-ink)]">{order.title}</p>
+                    </div>
+                    <WorkOrderStatusBadge status={order.status} />
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--content-ink-dim)]">
+                    {WORK_ORDER_TYPE_LABEL[order.type]} · {formatWhen(order.createdAt)}
+                  </p>
+                </RecordCard>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {suggestResolve && finished && (
+        <div role="status" className="rounded-lg border border-green/40 bg-green/10 p-2.5 text-xs">
+          <p className="text-[var(--content-ink)]">
+            La orden {formatWorkOrderNumber(finished.number)} se completó. Si el problema quedó resuelto, resuelve el
+            ticket con una nota para el solicitante.
+          </p>
+          {/* Un ticket sin responsable no se resuelve (lo rechaza el servidor):
+              se dice qué falta en vez de ofrecer un botón que acabaría en error. */}
+          {ticket.status === "open" ? (
+            <p className="mt-1.5 text-[var(--content-ink-dim)]">
+              Antes, tómalo o asígnalo: un ticket sin responsable no se puede resolver.
+            </p>
+          ) : (
+            <ActionButton onClick={onResolve} className="mt-1.5">
+              Resolver el ticket
+            </ActionButton>
+          )}
+        </div>
+      )}
+
+      {otherArea && (
+        <p className="text-xs text-[var(--content-ink-dim)]">
+          La orden de trabajo la abre {asset.area.name}, que mantiene el equipo: transfiere el ticket si
+          la avería es suya.
+        </p>
+      )}
+
+      {(permissions.createWorkOrder || permissions.linkAsset) && (
+        <div className="flex flex-wrap items-center gap-3">
+          {permissions.createWorkOrder && (
+            <button
+              onClick={onConvert}
+              className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-dim"
+            >
+              <WrenchIcon className="h-3.5 w-3.5" /> Convertir en orden de trabajo
+            </button>
+          )}
+          {permissions.linkAsset && (
+            <>
+              <ActionButton onClick={onLink} disabled={busy}>
+                Cambiar equipo
+              </ActionButton>
+              <ActionButton onClick={onUnlink} disabled={busy}>
+                Quitar
+              </ActionButton>
+            </>
+          )}
+        </div>
+      )}
+    </Plate>
+  );
+}
+
+/** El estado del equipo no trae respuesta marcada: un "sí" por defecto inflaría la parada en los reportes. */
+function WorkOrderModal({
+  open,
+  onClose,
+  ticket,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  ticket: TicketDetail;
+  onDone: () => Promise<void>;
+}) {
+  const [title, setTitle] = useState(ticket.title);
+  const [description, setDescription] = useState(ticket.description);
+  const [outOfService, setOutOfService] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Cada vez que se abre, parte del ticket tal como está ahora.
+  const [wasOpen, setWasOpen] = useState(open);
+
+  if (open !== wasOpen) {
+    setWasOpen(open);
+
+    if (open) {
+      setTitle(ticket.title);
+      setDescription(ticket.description);
+      setOutOfService(null);
+      setError(null);
+    }
+  }
+
+  const create = useMutation({
+    mutationFn: () =>
+      createWorkOrderFromTicket(ticket.id, {
+        title: title.trim(),
+        description: description.trim() || undefined,
+        outOfService: outOfService!,
+      }),
+    onSuccess: async () => {
+      await onDone();
+      onClose();
+    },
+    onError: (cause) => setError(cause.message),
+  });
+
+  const asset = ticket.asset;
+  const valid = title.trim().length >= 5 && outOfService !== null;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Convertir en orden de trabajo"
+      wide
+      footer={
+        <>
+          <button
+            onClick={onClose}
+            className="rounded-lg px-3 py-2 text-sm text-[var(--content-ink-dim)] hover:bg-[var(--content-bg)]"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={() => create.mutate()}
+            disabled={!valid || create.isPending}
+            className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {create.isPending ? "Abriendo…" : "Abrir orden correctiva"}
+          </button>
+        </>
+      }
+    >
+      {asset && (
+        <p className="mb-3 text-sm text-[var(--content-ink-dim)]">
+          La falla queda registrada en la historia de{" "}
+          <strong className="text-[var(--content-ink)]">
+            {formatAssetNumber(asset.number)} · {asset.name}
+          </strong>
+          . El ticket conserva su SLA y su conversación: el solicitante sigue hablando aquí.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mb-3 rounded-lg border border-red/40 bg-red/10 px-3 py-2 text-sm text-red">
+          {error}
+        </p>
+      )}
+
+      <label className="mb-3 block">
+        <span className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">Título de la orden</span>
+        <input
+          value={title}
+          maxLength={120}
+          onChange={(event) => setTitle(event.target.value)}
+          className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        />
+      </label>
+      <label className="mb-4 block">
+        <span className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
+          Descripción técnica <span className="font-normal">(sale del ticket; ajústala si hace falta)</span>
+        </span>
+        <textarea
+          value={description}
+          rows={4}
+          maxLength={5000}
+          onChange={(event) => setDescription(event.target.value)}
+          className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        />
+      </label>
+
+      <fieldset>
+        <legend className="mb-1.5 text-xs font-medium text-[var(--content-ink-dim)]">
+          ¿El equipo queda fuera de servicio?
+        </legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {[
+            { value: true, label: "Sí, no se puede usar", hint: "Pasa a En reparación y cuenta tiempo de parada." },
+            { value: false, label: "No, sigue funcionando", hint: "Se registra la falla sin parada." },
+          ].map((option) => (
+            <label
+              key={String(option.value)}
+              className={`flex cursor-pointer gap-2 rounded-lg border px-3 py-2 text-sm focus-within:ring-2 focus-within:ring-accent/25 ${
+                outOfService === option.value
+                  ? "border-accent bg-accent/10"
+                  : "border-[var(--content-border)] hover:bg-[var(--content-bg)]"
+              }`}
+            >
+              <input
+                type="radio"
+                name="out-of-service"
+                checked={outOfService === option.value}
+                onChange={() => setOutOfService(option.value)}
+                className="mt-1"
+              />
+              <span>
+                <span className="block font-medium text-[var(--content-ink)]">{option.label}</span>
+                <span className="block text-xs text-[var(--content-ink-dim)]">{option.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {asset?.status === "in_repair" && (
+          <p className="mt-2 text-xs text-[var(--content-ink-dim)]">
+            El equipo ya está en reparación por otra orden; su tiempo de parada ya está contando.
+          </p>
+        )}
+      </fieldset>
+    </Modal>
+  );
 }
 
 function ResolvedPanel({
@@ -1042,6 +1629,7 @@ function ResolvedPanel({
 }) {
   // Solo el solicitante confirma que el problema desapareció (spec §5.2).
   const isRequesterSide = !ticket.permissions.viewInternalNotes;
+
   if (!isRequesterSide) return null;
 
   return (
@@ -1067,11 +1655,7 @@ function ResolvedPanel({
   );
 }
 
-/**
- * Encuesta de satisfacción (spec §7.6). Aparece al solicitante cuando el ticket pasa
- * a *Resuelto* y desaparece en cuanto responde o el ticket se cierra: el servidor
- * manda `answerCsat` ya resuelto, así que esta pantalla no decide cuándo mostrarla.
- */
+/** Encuesta (spec §7.6): el servidor manda `answerCsat` ya resuelto; aquí no se decide cuándo mostrarla. */
 function CsatPanel({ ticket, onAnswered }: { ticket: TicketDetail; onAnswered: () => Promise<void> }) {
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
@@ -1082,7 +1666,7 @@ function CsatPanel({ ticket, onAnswered }: { ticket: TicketDetail; onAnswered: (
     mutationFn: () =>
       answerCsat(ticket.id, {
         rating,
-        ...(comment.trim() ? { comment: comment.trim() } : {}),
+        comment: comment.trim() || undefined,
       }),
     onSuccess: onAnswered,
     onError: (cause) => setError(cause.message),
@@ -1125,7 +1709,7 @@ function CsatPanel({ ticket, onAnswered }: { ticket: TicketDetail; onAnswered: (
         maxLength={1000}
         aria-label="Comentario de la calificación"
         placeholder="¿Algo que quieras añadir? (opcional)"
-        className="mt-3 w-full resize-none rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] placeholder:text-[var(--content-ink-dim)]"
+        className="mt-3 w-full resize-none rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] placeholder:text-[var(--content-ink-dim)]"
       />
       {error && <p className="mt-2 text-xs text-red">{error}</p>}
       <button
@@ -1153,14 +1737,18 @@ function AssignModal({
   const [selected, setSelected] = useState<string[]>(() =>
     ticket.assignees.map((person) => person.id),
   );
+
   const [search, setSearch] = useState("");
+  const [order, setOrder] = useState<MemberOrder>("load");
   const [error, setError] = useState<string | null>(null);
 
   // Al abrirse, la selección vuelve a partir de los responsables actuales. Es el
   // patrón de React para ajustar estado cuando cambia una prop, sin efecto.
   const [wasOpen, setWasOpen] = useState(open);
+
   if (open !== wasOpen) {
     setWasOpen(open);
+
     if (open) setSelected(ticket.assignees.map((person) => person.id));
   }
 
@@ -1179,12 +1767,17 @@ function AssignModal({
     onError: (cause) => setError(cause.message),
   });
 
-  const visible = members.filter((member) =>
-    member.name.toLowerCase().includes(search.trim().toLowerCase()),
+  const assignedNow = ticket.assignees.map((person) => person.id);
+
+  const visible = sortMembers(
+    members.filter((member) => member.name.toLowerCase().includes(search.trim().toLowerCase())),
+    order,
   );
+
   // La barra se mide contra la persona más cargada del área, no contra un tope
   // inventado: lo que importa es el reparto relativo.
   const peak = Math.max(1, ...members.map((member) => member.load));
+
   const awaySelected = members.filter(
     (member) => member.availability.state === "away" && selected.includes(member.id),
   );
@@ -1219,19 +1812,30 @@ function AssignModal({
         value={search}
         onChange={(event) => setSearch(event.target.value)}
         placeholder="Buscar en el área…"
-        className="mb-3 w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="mb-3 w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       />
+      <div className="mb-2 flex justify-end">
+        <MemberOrderToggle value={order} onChange={setOrder} />
+      </div>
 
       <ul className="space-y-1">
         {visible.map((member) => {
           const away = member.availability.state === "away";
           const checked = selected.includes(member.id);
+          // A quien está ausente no se le asigna; si ya era responsable, se le puede quitar.
+          const locked = away && !assignedNow.includes(member.id);
+
           return (
             <li key={member.id}>
-              <label className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-[var(--content-bg)]">
+              <label
+                className={`flex items-center gap-3 rounded-lg px-2 py-2 ${
+                  away ? "opacity-60" : "hover:bg-[var(--content-bg)]"
+                } ${locked ? "cursor-not-allowed" : ""}`}
+              >
                 <input
                   type="checkbox"
                   checked={checked}
+                  disabled={locked}
                   onChange={(event) =>
                     setSelected((current) =>
                       event.target.checked
@@ -1239,7 +1843,7 @@ function AssignModal({
                         : current.filter((id) => id !== member.id),
                     )
                   }
-                  className="h-4 w-4 accent-accent"
+                  className="h-4 w-4 accent-accent disabled:cursor-not-allowed"
                 />
                 <Avatar name={member.name} src={member.avatarUrl} available={!away} size="sm" />
 
@@ -1248,45 +1852,30 @@ function AssignModal({
                     {member.name}
                     {member.suggested && (
                       <span
-                        className="flex items-center gap-0.5 text-[10px] font-medium text-amber"
+                        className="flex items-center gap-0.5 text-xs font-medium text-amber"
                         title="Disponible y con menos carga"
                       >
                         <StarIcon /> Sugerido
                       </span>
                     )}
                   </span>
-                  <span className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-[var(--content-border)]">
-                    <span
-                      className={`block h-full rounded-full ${
-                        member.load / peak > 0.75
-                          ? "bg-red"
-                          : member.load / peak > 0.4
-                            ? "bg-amber"
-                            : "bg-green"
-                      }`}
-                      style={{ width: `${Math.round((member.load / peak) * 100)}%` }}
-                    />
-                  </span>
+                  <LoadBar load={member.load} peak={peak} away={away} />
                 </span>
 
-                <span className="w-44 shrink-0 text-right text-xs text-[var(--content-ink-dim)]">
-                  {away ? (
-                    member.availability.awayUntil ? (
-                      `Ausente hasta ${formatWhen(member.availability.awayUntil)}`
-                    ) : (
-                      "Ausente"
-                    )
-                  ) : (
-                    <>
-                      {member.openTickets} abiertos
-                      {member.urgentOrHigh > 0 && ` · ${member.urgentOrHigh} urg./alta`}
-                      {member.atRisk > 0 && (
-                        <span className="text-red"> · {member.atRisk} en riesgo</span>
-                      )}
-                      <span className="block">{member.resolvedThisWeek} resueltos esta semana</span>
-                    </>
-                  )}
-                </span>
+                {away ? (
+                  <span className="flex w-44 shrink-0 justify-end">
+                    <AwayTag awayUntil={member.availability.awayUntil} />
+                  </span>
+                ) : (
+                  <span className="w-44 shrink-0 text-right text-xs text-[var(--content-ink-dim)]">
+                    {member.openTickets} abiertos
+                    {member.urgentOrHigh > 0 && ` · ${member.urgentOrHigh} urg./alta`}
+                    {member.atRisk > 0 && (
+                      <span className="text-red"> · {member.atRisk} en riesgo</span>
+                    )}
+                    <span className="block">{member.resolvedThisWeek} resueltos esta semana</span>
+                  </span>
+                )}
               </label>
             </li>
           );
@@ -1296,12 +1885,15 @@ function AssignModal({
         )}
       </ul>
 
-      {/* Asignar a alguien ausente se permite, pero nunca en silencio (spec §7.5). */}
+      {/*
+        A nadie ausente se le asigna, pero quien ya era responsable antes de
+        ausentarse sigue en la lista: se avisa para que el supervisor decida.
+      */}
       {awaySelected.length > 0 && (
         <p className="mt-3 rounded-lg border border-amber/40 bg-amber/10 px-3 py-2 text-xs text-amber">
           {awaySelected.map((member) => member.name).join(", ")}{" "}
-          {awaySelected.length === 1 ? "está ausente" : "están ausentes"}: puede que nadie atienda
-          el ticket hasta su regreso.
+          {awaySelected.length === 1 ? "está ausente y sigue" : "están ausentes y siguen"} como
+          responsable: puede que nadie atienda el ticket hasta su regreso.
         </p>
       )}
     </Modal>
@@ -1371,11 +1963,11 @@ function TransferModal({
       <select
         value={areaId}
         onChange={(event) => setAreaId(event.target.value)}
-        className="mb-3 w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="mb-3 w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       >
         <option value="">Selecciona un área</option>
         {areas
-          .filter((area: Area) => area.id !== ticket.area.id)
+          .filter((area: Area) => area.id !== ticket.area.id && area.receivesTickets)
           .map((area: Area) => (
             <option key={area.id} value={area.id}>
               {area.name}
@@ -1390,7 +1982,7 @@ function TransferModal({
         value={reason}
         onChange={(event) => setReason(event.target.value)}
         placeholder="Ej. Es una consulta de nómina, no de sistemas"
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       />
 
       <p className="mt-3 text-xs text-[var(--content-ink-dim)]">
@@ -1450,6 +2042,7 @@ function MergeModal({
   // Si el ticket pertenece a un incidente, sus compañeros llegan marcados; el
   // usuario siempre confirma (spec §7.5.1).
   const [primed, setPrimed] = useState(false);
+
   if (open && !primed && found.length > 0) {
     setPrimed(true);
     setPicked(found.filter((item) => item.sameIncident).map((item) => item.id));
@@ -1457,8 +2050,10 @@ function MergeModal({
 
   // Al cerrarse, el modal se olvida de todo: la próxima fusión empieza limpia.
   const [wasOpen, setWasOpen] = useState(open);
+
   if (open !== wasOpen) {
     setWasOpen(open);
+
     if (!open) {
       setPrimed(false);
       setPicked([]);
@@ -1531,7 +2126,7 @@ function MergeModal({
             }
           }}
           placeholder="Ej. TK-000076"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 font-display text-sm tabular text-[var(--content-ink)] outline-none focus:border-accent"
+          className="min-w-0 flex-1 rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 font-display text-sm tabular text-[var(--content-ink)] outline-none focus:border-accent"
         />
         <button
           type="button"
@@ -1578,7 +2173,7 @@ function MergeModal({
                   {candidate.title}
                 </span>
                 {candidate.sameIncident && (
-                  <span className="shrink-0 rounded-full bg-amber/15 px-1.5 py-0.5 text-[10px] font-medium text-amber">
+                  <span className="shrink-0 rounded-full bg-amber/15 px-1.5 py-0.5 text-xs font-medium text-amber">
                     Mismo incidente
                   </span>
                 )}
@@ -1627,7 +2222,7 @@ function MergeModal({
         value={reason}
         onChange={(event) => setReason(event.target.value)}
         placeholder="Ej. Mismo fallo de wifi en Ventas"
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       />
     </Modal>
   );
@@ -1682,7 +2277,7 @@ function ResolveModal({
         onChange={(event) => setNote(event.target.value)}
         rows={3}
         placeholder="¿Cómo se resolvió el problema?"
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] p-2.5 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] p-2.5 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       />
       <p className="mt-2 text-xs text-[var(--content-ink-dim)]">
         La nota se publica en la conversación: es lo que el solicitante lee al confirmar.

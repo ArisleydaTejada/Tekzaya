@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// Los mensajes que no se escriben a mano salen en español, no en inglés.
+z.config(z.locales.es());
+
 /** Identificador de MongoDB tal como viaja por la API: 24 caracteres hexadecimales. */
 export const objectId = z.string().regex(/^[0-9a-f]{24}$/i, "Identificador inválido");
 export type ObjectId = z.infer<typeof objectId>;
@@ -40,6 +43,8 @@ export const apiError = z.object({
     message: z.string(),
     /** Errores por campo, con la misma forma que usa el formulario. */
     fields: z.record(z.string(), z.array(z.string())).optional(),
+    /** Datos extra para actuar sobre el error, p. ej. adónde redirigir. */
+    details: z.record(z.string(), z.unknown()).optional(),
   }),
 });
 export type ApiError = z.infer<typeof apiError>;

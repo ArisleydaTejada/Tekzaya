@@ -1,25 +1,35 @@
 import {
   PRIORITIES,
   PRIORITY_LABEL,
-  canGrantPrivileges,
   canManageSettings,
+  inviteUserInput,
+  ROLE_OUTSIDE_SERVICE_AREA,
+  roleFitsArea,
   roleLabelOf,
+  supervisorsPerArea,
   type AccessLink,
   type AdminArea,
+  type AiStatus,
   type AdminUser,
   type Area,
+  type Holiday,
+  type Role,
   type Settings,
+  type UserStatus,
+  aiFeatures,
 } from "@tekzaya/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { notify } from "../lib/notify";
 import { Fragment, useId, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { useEntitlements } from "../auth/plan";
 import { Avatar } from "../components/Avatar";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Plate } from "../components/Plate";
 import { DropdownMenu, type DropdownItem } from "../components/DropdownMenu";
-import { CheckIcon, KeyIcon, MailIcon, PencilIcon, PlusIcon, PowerIcon } from "../components/icons";
+import { CheckIcon, KeyIcon, LockIcon, MailIcon, PencilIcon, PlusIcon, PowerIcon, SearchIcon, SlidersIcon } from "../components/icons";
 import {
   addCategory,
   adminKeys,
@@ -33,6 +43,7 @@ import {
   updateCategory,
   updateUser,
 } from "../api/admin";
+import { aiKeys, getAiStatus } from "../api/ai";
 import {
   areaKeys,
   getSettings,
@@ -41,12 +52,19 @@ import {
   settingsKey,
   updateSettings,
 } from "../api/tickets";
+import { ApiRequestError } from "../api/client";
 import { formatDateTime, formatWhen } from "../lib/format";
+import { RolePicker, roleForArea, type RoleChoice } from "../components/RolePicker";
+import { AccesoTab } from "./admin/AccesoTab";
+import { PlanFacturacionTab } from "./admin/PlanFacturacionTab";
+import { PLAN_PATH, useHasFeature } from "../auth/plan";
 
 const TABS = [
   { id: "usuarios", label: "Usuarios", access: "users" },
   { id: "areas", label: "Áreas y categorías", access: "admin" },
   { id: "configuracion", label: "Configuración", access: "settings" },
+  { id: "acceso", label: "Acceso", access: "admin" },
+  { id: "plan", label: "Plan y facturación", access: "admin" },
 ] as const;
 
 /**
@@ -62,6 +80,7 @@ export default function AdministracionPage({ tab: fixedTab }: { tab?: string }) 
   // RRHH entra a Usuarios y Configuración, así que no ve pestañas que no puede abrir.
   const isAdmin = me?.role === "admin";
   const managesSettings = Boolean(me && canManageSettings(me));
+
   const tabs = TABS.filter(
     (item) => item.access === "users" || isAdmin || (item.access === "settings" && managesSettings),
   );
@@ -76,17 +95,17 @@ export default function AdministracionPage({ tab: fixedTab }: { tab?: string }) 
             : "Altas, bajas, datos del personal y reglas de la jornada."
         }
       />
-      <div className="mb-5 flex gap-1 border-b border-[var(--content-border)]">
+      <div className="mb-5 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--content-border)] [scrollbar-width:none]">
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => navigate(`/administracion/${t.id}`)}
-            className={`relative px-3 py-2.5 text-sm font-medium transition-colors ${
+            className={`relative shrink-0 whitespace-nowrap px-3 py-2.5 text-sm font-medium transition-colors ${
               tab === t.id ? "text-accent-ink" : "text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
             }`}
           >
             {t.label}
-            {tab === t.id && <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-accent" />}
+            {tab === t.id && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent" />}
           </button>
         ))}
       </div>
@@ -94,29 +113,36 @@ export default function AdministracionPage({ tab: fixedTab }: { tab?: string }) 
       {tab === "usuarios" && <UsuariosTab />}
       {tab === "areas" && <AreasTab />}
       {tab === "configuracion" && <ConfiguracionTab />}
+      {tab === "acceso" && <AccesoTab />}
+      {tab === "plan" && <PlanFacturacionTab />}
     </div>
   );
 }
 
-const STATUS_LABEL: Record<string, string> = {
+const STATUS_LABEL: Record<UserStatus, string> = {
   active: "Activo",
   invited: "Invitado",
   disabled: "Desactivado",
 };
 
-// ── Orden de la tabla de personas ─────────────────────────────
+// Orden de la tabla de personas
 
 type UserColumn = "name" | "area" | "role" | "openTickets" | "status" | "lastLoginAt";
 
-/**
- * El valor por el que se compara cada columna. El rol y el estado se ordenan por
- * jerarquía y no por su texto: alfabéticamente, "Activo" iría antes que
- * "Invitado" por casualidad, y "Administrador" antes que "Empleado" también.
- */
+/** Rol y estado se ordenan por jerarquía, no por texto: alfabéticamente el orden saldría por casualidad. */
 const USER_SORT_KEY: Record<UserColumn, (user: AdminUser) => string | number> = {
   name: (user) => user.name.toLowerCase(),
   area: (user) => user.areaName.toLowerCase(),
-  role: (user) => (user.role === "admin" ? 0 : user.hasGlobalReadAccess ? 1 : user.isAreaSupervisor ? 2 : 3),
+  role: (user) =>
+    user.role === "admin"
+      ? 0
+      : user.hasGlobalReadAccess
+        ? 1
+        : user.isAreaSupervisor
+          ? 2
+          : user.role === "requester"
+            ? 4
+            : 3,
   openTickets: (user) => user.openTickets,
   status: (user) => ["active", "invited", "disabled"].indexOf(user.status),
   // Quien nunca entró va al final en ascendente, que es donde se le busca.
@@ -126,10 +152,13 @@ const USER_SORT_KEY: Record<UserColumn, (user: AdminUser) => string | number> = 
 function sortUsers(users: AdminUser[], column: UserColumn, dir: "asc" | "desc"): AdminUser[] {
   const key = USER_SORT_KEY[column];
   const sign = dir === "asc" ? 1 : -1;
+
   return [...users].sort((a, b) => {
     const left = key(a);
     const right = key(b);
+
     if (left === right) return a.name.localeCompare(b.name);
+
     return left < right ? -sign : sign;
   });
 }
@@ -148,6 +177,7 @@ function SortableTh({
   onSort: (column: UserColumn) => void;
 }) {
   const active = sort === column;
+
   return (
     <th
       className="px-3 py-2.5 font-medium"
@@ -172,14 +202,15 @@ function SortableTh({
  * Reutiliza los tokens de los estados de ticket: activo en verde, invitado en
  * naranja (falta que la persona entre) y desactivado en gris.
  */
-const STATUS_TOKEN: Record<string, string> = {
+const STATUS_TOKEN: Record<UserStatus, string> = {
   active: "resolved",
   invited: "in_progress",
   disabled: "closed",
 };
 
-function UserStatusBadge({ status }: { status: string }) {
-  const key = STATUS_TOKEN[status] ?? "closed";
+function UserStatusBadge({ status }: { status: UserStatus }) {
+  const key = STATUS_TOKEN[status];
+
   return (
     <span
       className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium"
@@ -190,7 +221,7 @@ function UserStatusBadge({ status }: { status: string }) {
       }}
     >
       <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
-      {STATUS_LABEL[status] ?? status}
+      {STATUS_LABEL[status]}
     </span>
   );
 }
@@ -200,6 +231,7 @@ type IssuedLink = { kind: "invite" | "recovery"; name: string; link: AccessLink 
 /** El enlace existe una sola vez: si se cierra sin copiarlo, hay que generar otro. */
 function AccessLinkModal({ issued, onClose }: { issued: IssuedLink | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
+
   const close = () => {
     setCopied(false);
     onClose();
@@ -235,7 +267,7 @@ function AccessLinkModal({ issued, onClose }: { issued: IssuedLink | null; onClo
               value={issued.link.url}
               onFocus={(event) => event.target.select()}
               aria-label="Enlace"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2.5 py-2 font-display text-xs text-[var(--content-ink)]"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2.5 py-2 font-display text-xs text-[var(--content-ink)]"
             />
             <button
               onClick={() => {
@@ -267,17 +299,14 @@ function UsuariosTab() {
   const [error, setError] = useState<string | null>(null);
 
   const query = { q: search.trim(), status: statusFilter };
+
   const { data: rows = [], isLoading } = useQuery({
     queryKey: adminKeys.users(query),
     queryFn: () => listUsers(query),
     placeholderData: (previous) => previous,
   });
 
-  /*
-   * Aquí sí se ordena en el navegador, al revés que en la lista de tickets: esta
-   * consulta trae todas las personas de una vez, así que lo que hay en memoria
-   * es la tabla entera y no una página suelta.
-   */
+  /* Aquí sí se ordena en el navegador: esta consulta trae todas las personas, no una página. */
   const [sort, setSort] = useState<UserColumn>("name");
   const [dir, setDir] = useState<"asc" | "desc">("asc");
   const users = useMemo(() => sortUsers(rows, sort, dir), [rows, sort, dir]);
@@ -289,6 +318,7 @@ function UsuariosTab() {
       setDir("asc");
     }
   }
+
   const { data: areas = [] } = useQuery({ queryKey: areaKeys.all, queryFn: listAreas });
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
@@ -321,6 +351,7 @@ function UsuariosTab() {
     const items: DropdownItem[] = [
       { label: "Editar", icon: <PencilIcon className="h-4 w-4" />, onSelect: () => setEditing(user) },
     ];
+
     if (user.status !== "disabled") {
       items.push({
         label: user.status === "invited" ? "Reenviar invitación" : "Restablecer contraseña",
@@ -329,6 +360,7 @@ function UsuariosTab() {
         onSelect: () => accessLinkMutation.mutate(user),
       });
     }
+
     items.push(
       user.status === "disabled"
         ? {
@@ -343,23 +375,28 @@ function UsuariosTab() {
             onSelect: () => toggleStatus.mutate({ id: user.id, status: "disabled" }),
           },
     );
+
     return items;
   }
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Buscar por nombre o correo…"
-          className="min-w-[200px] flex-1 rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
-        />
+        <div className="relative min-w-[200px] flex-1">
+          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--content-ink-dim)]" aria-hidden="true" />
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label="Buscar usuarios por nombre o correo"
+            placeholder="Buscar por nombre o correo…"
+            className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] py-2 pl-9 pr-3 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
+          />
+        </div>
         <select
           value={statusFilter}
           onChange={(event) => setStatusFilter(event.target.value)}
           aria-label="Filtrar por estado"
-          className="rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-2.5 py-2 text-sm text-[var(--content-ink)]"
+          className="rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2.5 py-2 text-sm text-[var(--content-ink)]"
         >
           <option value="">Todos los estados</option>
           <option value="active">Activos</option>
@@ -368,9 +405,9 @@ function UsuariosTab() {
         </select>
         <button
           onClick={() => setInviteOpen(true)}
-          className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-dim"
+          className="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white hover:bg-accent-dim"
         >
-          <PlusIcon className="h-3.5 w-3.5" /> Invitar
+          <PlusIcon className="h-4 w-4" /> Invitar
         </button>
       </div>
 
@@ -385,7 +422,40 @@ function UsuariosTab() {
         </p>
       )}
 
-      <Plate className="overflow-x-auto">
+      {/* En el móvil, tarjetas: de la tabla solo cabrían el nombre y el área. */}
+      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:hidden">
+        {users.map((user) => (
+          <li
+            key={user.id}
+            className="flex items-start gap-2.5 rounded-xl border border-[var(--content-border)] bg-[var(--content-surface)] p-3"
+          >
+            <Avatar name={user.name} src={user.avatarUrl} size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm text-[var(--content-ink)]">{user.name}</p>
+              <p className="truncate text-xs text-[var(--content-ink-dim)]">{user.email}</p>
+              <p className="mt-1 truncate text-xs text-[var(--content-ink-dim)]">
+                {user.areaName} · {roleLabelOf(user)}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--content-ink-dim)]">
+                <UserStatusBadge status={user.status} />
+                <span className="tabular">
+                  {user.openTickets} {user.openTickets === 1 ? "abierto" : "abiertos"}
+                </span>
+                <span>{user.lastLoginAt ? formatWhen(user.lastLoginAt) : "Nunca entró"}</span>
+              </div>
+            </div>
+            <DropdownMenu label={`Acciones para ${user.name}`} items={userActions(user)} />
+          </li>
+        ))}
+        {!isLoading && users.length === 0 && (
+          <li className="py-10 text-center text-sm text-[var(--content-ink-dim)] sm:col-span-2">
+            Nadie coincide con la búsqueda.
+          </li>
+        )}
+      </ul>
+
+      {/* `relative`: sin él, el `sr-only` absoluto de la cabecera escapa del desplazamiento y ensancha la página. */}
+      <Plate className="relative hidden overflow-x-auto md:block">
         <table className="w-full min-w-[900px] border-collapse text-sm">
           <thead>
             <tr className="border-b border-[var(--content-border)] text-left text-xs text-[var(--content-ink-dim)]">
@@ -469,6 +539,37 @@ function UsuariosTab() {
   );
 }
 
+type FieldErrors = Partial<Record<"name" | "email" | "areaId" | "role", string>>;
+
+
+/**
+ * Del rechazo del servidor a errores por campo: un 422 trae `fields`, y el de
+ * rol fuera de un área de servicio se pinta bajo el rol. Lo que no es de un
+ * campo concreto queda como aviso general.
+ */
+interface FormRejection {
+  fields: FieldErrors;
+  general: string | null;
+}
+
+function fieldErrorsOf(cause: Error): FormRejection {
+  if (!(cause instanceof ApiRequestError)) return { fields: {}, general: cause.message };
+
+  if (cause.code === "role_outside_service_area") return { fields: { role: cause.message }, general: null };
+
+  if (cause.code === "email_taken") return { fields: { email: cause.message }, general: null };
+
+  const fields: FieldErrors = {};
+
+  for (const key of ["name", "email", "areaId", "role"] as const) {
+    const message = cause.fields[key]?.[0];
+
+    if (message) fields[key] = message;
+  }
+
+  return { fields, general: Object.keys(fields).length ? null : cause.message };
+}
+
 function InviteModal({
   open,
   areas,
@@ -483,10 +584,12 @@ function InviteModal({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [areaId, setAreaId] = useState("");
-  const [role, setRole] = useState<"employee" | "admin">("employee");
+  const [role, setRole] = useState<Role>("employee");
   const [isAreaSupervisor, setIsAreaSupervisor] = useState(false);
   const [hasGlobalReadAccess, setHasGlobalReadAccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const area = areas.find((item) => item.id === areaId);
 
   const invite = useMutation({
     mutationFn: () =>
@@ -498,8 +601,44 @@ function InviteModal({
       setAreaId("");
       onClose();
     },
-    onError: (cause) => setError(cause.message),
+    onError: (cause) => {
+      const { fields, general } = fieldErrorsOf(cause);
+
+      setFieldErrors(fields);
+      setError(general);
+    },
   });
+
+  function applyRole(next: RoleChoice) {
+    setRole(next.role);
+    setIsAreaSupervisor(next.isAreaSupervisor);
+    setHasGlobalReadAccess(next.hasGlobalReadAccess);
+  }
+
+  /** Se valida con el mismo esquema que el servidor, y cada error va bajo su campo. */
+  function submit() {
+    setError(null);
+    const parsed = inviteUserInput.safeParse({ name, email, areaId, role, isAreaSupervisor, hasGlobalReadAccess });
+    const errors: FieldErrors = {};
+
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const key = issue.path[0];
+
+        if ((key === "name" || key === "email" || key === "areaId" || key === "role") && !errors[key]) {
+          errors[key] = issue.message;
+        }
+      }
+    }
+
+    if (area && !roleFitsArea({ role, hasGlobalReadAccess }, area.receivesTickets)) {
+      errors.role = ROLE_OUTSIDE_SERVICE_AREA;
+    }
+
+    setFieldErrors(errors);
+
+    if (Object.keys(errors).length === 0) invite.mutate();
+  }
 
   return (
     <Modal
@@ -515,8 +654,8 @@ function InviteModal({
             Cancelar
           </button>
           <button
-            onClick={() => invite.mutate()}
-            disabled={name.length < 2 || !email.includes("@") || !areaId || invite.isPending}
+            onClick={submit}
+            disabled={invite.isPending}
             className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
             Generar enlace de invitación
@@ -531,6 +670,7 @@ function InviteModal({
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="Ej. Rosa Delgado"
+          error={fieldErrors.name}
         />
         <Field
           label="Correo"
@@ -538,33 +678,25 @@ function InviteModal({
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           placeholder="rosa.delgado@empresa.com"
+          error={fieldErrors.email}
         />
-        <div>
-          <label className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
-            Área
-          </label>
-          <select
-            value={areaId}
-            onChange={(event) => setAreaId(event.target.value)}
-            className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
-          >
-            <option value="">Selecciona un área</option>
-            {areas.map((area) => (
-              <option key={area.id} value={area.id}>
-                {area.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        <AreaSelect
+          areas={areas}
+          value={areaId}
+          placeholder="Selecciona un área"
+          error={fieldErrors.areaId}
+          onChange={(id) => {
+            setAreaId(id);
+            applyRole(roleForArea({ role, isAreaSupervisor, hasGlobalReadAccess }, areas.find((item) => item.id === id)));
+          }}
+        />
         <RolePicker
           role={role}
           isAreaSupervisor={isAreaSupervisor}
           hasGlobalReadAccess={hasGlobalReadAccess}
-          onChange={(next) => {
-            setRole(next.role);
-            setIsAreaSupervisor(next.isAreaSupervisor);
-            setHasGlobalReadAccess(next.hasGlobalReadAccess);
-          }}
+          areaReceivesTickets={area?.receivesTickets ?? true}
+          error={fieldErrors.role}
+          onChange={applyRole}
         />
         <p className="text-xs text-[var(--content-ink-dim)]">
           La persona elige su contraseña al abrir el enlace. Tú nunca la conoces.
@@ -583,7 +715,7 @@ function EditUserModal({
   user: AdminUser;
   areas: Area[];
   onClose: () => void;
-  onSaved: () => Promise<unknown>;
+  onSaved: () => Promise<void>;
 }) {
   const [name, setName] = useState(user.name);
   const [areaId, setAreaId] = useState(user.areaId);
@@ -591,6 +723,8 @@ function EditUserModal({
   const [isAreaSupervisor, setIsAreaSupervisor] = useState(user.isAreaSupervisor);
   const [hasGlobalReadAccess, setHasGlobalReadAccess] = useState(user.hasGlobalReadAccess);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const area = areas.find((item) => item.id === areaId);
 
   const save = useMutation({
     mutationFn: () =>
@@ -599,8 +733,34 @@ function EditUserModal({
       await onSaved();
       onClose();
     },
-    onError: (cause) => setError(cause.message),
+    onError: (cause) => {
+      const { fields, general } = fieldErrorsOf(cause);
+
+      setFieldErrors(fields);
+      setError(general);
+    },
   });
+
+  function applyRole(next: RoleChoice) {
+    setRole(next.role);
+    setIsAreaSupervisor(next.isAreaSupervisor);
+    setHasGlobalReadAccess(next.hasGlobalReadAccess);
+  }
+
+  function submit() {
+    setError(null);
+    const errors: FieldErrors = {};
+
+    if (name.trim().length < 2) errors.name = "Escribe al menos 2 caracteres";
+
+    if (area && !roleFitsArea({ role, hasGlobalReadAccess }, area.receivesTickets)) {
+      errors.role = ROLE_OUTSIDE_SERVICE_AREA;
+    }
+
+    setFieldErrors(errors);
+
+    if (Object.keys(errors).length === 0) save.mutate();
+  }
 
   return (
     <Modal
@@ -616,7 +776,7 @@ function EditUserModal({
             Cancelar
           </button>
           <button
-            onClick={() => save.mutate()}
+            onClick={submit}
             disabled={save.isPending}
             className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
           >
@@ -627,37 +787,29 @@ function EditUserModal({
     >
       {error && <p className="mb-2 text-sm text-red">{error}</p>}
       <div className="space-y-3">
-        <Field label="Nombre" value={name} onChange={(event) => setName(event.target.value)} />
-        <div>
-          <label className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
-            Área
-          </label>
-          <select
-            value={areaId}
-            onChange={(event) => setAreaId(event.target.value)}
-            className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
-          >
-            {areas.map((area) => (
-              <option key={area.id} value={area.id}>
-                {area.name}
-              </option>
-            ))}
-          </select>
-          {areaId !== user.areaId && (
-            <p className="mt-1.5 text-xs text-amber">
-              Al cambiar de área dejará de supervisar la anterior.
-            </p>
-          )}
-        </div>
+        <Field
+          label="Nombre"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          error={fieldErrors.name}
+        />
+        <AreaSelect
+          areas={areas}
+          value={areaId}
+          error={fieldErrors.areaId}
+          note={areaId !== user.areaId ? "Al cambiar de área dejará de supervisar la anterior." : undefined}
+          onChange={(id) => {
+            setAreaId(id);
+            applyRole(roleForArea({ role, isAreaSupervisor, hasGlobalReadAccess }, areas.find((item) => item.id === id)));
+          }}
+        />
         <RolePicker
           role={role}
           isAreaSupervisor={isAreaSupervisor}
           hasGlobalReadAccess={hasGlobalReadAccess}
-          onChange={(next) => {
-            setRole(next.role);
-            setIsAreaSupervisor(next.isAreaSupervisor);
-            setHasGlobalReadAccess(next.hasGlobalReadAccess);
-          }}
+          areaReceivesTickets={area?.receivesTickets ?? true}
+          error={fieldErrors.role}
+          onChange={applyRole}
         />
         <p className="text-xs text-[var(--content-ink-dim)]">
           {user.openTickets > 0
@@ -666,74 +818,6 @@ function EditUserModal({
         </p>
       </div>
     </Modal>
-  );
-}
-
-/**
- * El rol efectivo es rol base + banderas (spec §4.2). Se presenta como una sola
- * lista porque "supervisor de RRHH" no es un rol aparte, es un empleado con
- * lectura global, y pedirle al administrador que lo componga a mano es pedirle
- * que se equivoque.
- */
-function RolePicker({
-  role,
-  isAreaSupervisor,
-  hasGlobalReadAccess,
-  onChange,
-}: {
-  role: "employee" | "admin";
-  isAreaSupervisor: boolean;
-  hasGlobalReadAccess: boolean;
-  onChange: (next: {
-    role: "employee" | "admin";
-    isAreaSupervisor: boolean;
-    hasGlobalReadAccess: boolean;
-  }) => void;
-}) {
-  const { me } = useAuth();
-  // RRHH lleva las altas y bajas, pero no reparte privilegios: si pudiera dar el
-  // rol de administrador o la lectura global, podría nombrarse a sí misma y el
-  // límite dejaría de existir. El servidor rechaza el intento igualmente.
-  const mayGrant = Boolean(me && canGrantPrivileges(me));
-  const current =
-    role === "admin"
-      ? "admin"
-      : hasGlobalReadAccess
-        ? "hr"
-        : isAreaSupervisor
-          ? "supervisor"
-          : "employee";
-
-  const options = {
-    employee: { role: "employee" as const, isAreaSupervisor: false, hasGlobalReadAccess: false },
-    supervisor: { role: "employee" as const, isAreaSupervisor: true, hasGlobalReadAccess: false },
-    hr: { role: "employee" as const, isAreaSupervisor: true, hasGlobalReadAccess: true },
-    admin: { role: "admin" as const, isAreaSupervisor: false, hasGlobalReadAccess: false },
-  };
-
-  return (
-    <div>
-      <label className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">Rol</label>
-      <select
-        value={current}
-        onChange={(event) => onChange(options[event.target.value as keyof typeof options])}
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
-      >
-        <option value="employee">Empleado</option>
-        <option value="supervisor">Supervisor de área</option>
-        <option value="hr" disabled={!mayGrant && current !== "hr"}>
-          Supervisor de RRHH (lectura global)
-        </option>
-        <option value="admin" disabled={!mayGrant && current !== "admin"}>
-          Administrador
-        </option>
-      </select>
-      {!mayGrant && (
-        <p className="mt-1.5 text-xs text-[var(--content-ink-dim)]">
-          Nombrar administradores o conceder la lectura global es cosa del administrador.
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -753,6 +837,7 @@ function AreasTab() {
     queryClient.setQueryData(adminKeys.areas, items);
     void queryClient.invalidateQueries({ queryKey: areaKeys.all });
   };
+
   const fail = (cause: Error) => setError(cause.message);
 
   const toggleArea = useMutation({
@@ -825,8 +910,13 @@ function AreasTab() {
                   {area.name}
                 </h3>
                 {!area.isActive && (
-                  <span className="rounded-full bg-[var(--content-bg)] px-2 py-0.5 text-[10px] text-[var(--content-ink-dim)]">
+                  <span className="rounded-full bg-[var(--content-bg)] px-2 py-0.5 text-xs text-[var(--content-ink-dim)]">
                     Desactivada
+                  </span>
+                )}
+                {area.isActive && !area.receivesTickets && (
+                  <span className="rounded-full bg-[var(--content-bg)] px-2 py-0.5 text-xs text-[var(--content-ink-dim)]">
+                    No atiende tickets
                   </span>
                 )}
               </div>
@@ -854,8 +944,18 @@ function AreasTab() {
                 : "sin asignar"}
             </p>
             <p className="text-xs text-[var(--content-ink-dim)]">
-              {area.memberCount} personas · {area.activeTickets} tickets sin cerrar
+              {area.memberCount} personas
+              {area.memberCount > area.agentCount &&
+                ` (${area.memberCount - area.agentCount} ${
+                  area.memberCount - area.agentCount === 1 ? "solicitante" : "solicitantes"
+                })`}{" "}
+              · {area.activeTickets} tickets sin cerrar
             </p>
+            {area.isActive && area.receivesTickets && area.agentCount === 0 && (
+              <p className="mt-2 rounded-lg border border-amber/40 bg-amber/10 px-2.5 py-1.5 text-xs text-[var(--content-ink)]">
+                Atiende tickets, pero no tiene a nadie que los resuelva.
+              </p>
+            )}
 
             <div className="mt-3 flex flex-wrap gap-1.5">
               {area.categories.map((category) => (
@@ -924,6 +1024,7 @@ function NewCategoryButton({ onCreate }: { onCreate: (name: string) => void }) {
     <form
       onSubmit={(event) => {
         event.preventDefault();
+
         if (name.trim().length >= 2) onCreate(name.trim());
         setName("");
         setOpen(false);
@@ -937,7 +1038,7 @@ function NewCategoryButton({ onCreate }: { onCreate: (name: string) => void }) {
         onBlur={() => !name && setOpen(false)}
         placeholder="Nombre"
         aria-label="Nombre de la categoría"
-        className="w-28 rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-0.5 text-xs text-[var(--content-ink)] outline-none focus:border-accent"
+        className="w-28 rounded-full border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-0.5 text-xs text-[var(--content-ink)] outline-none focus:border-accent"
       />
       <button type="submit" className="text-xs font-medium text-accent-ink">
         Añadir
@@ -960,6 +1061,11 @@ function AreaModal({
   const [name, setName] = useState(area?.name ?? "");
   const [description, setDescription] = useState(area?.description ?? "");
   const [color, setColor] = useState(area?.color ?? "#7c8cae");
+  const [receivesTickets, setReceivesTickets] = useState(area?.receivesTickets ?? true);
+  const [supervisorsAttend, setSupervisorsAttend] = useState(area?.supervisorsAttend ?? true);
+  // Supervisores por área del plan (1 en Básico y Profesional, 3 en Empresa); `null` = sin tope.
+  const supervisorLimit = supervisorsPerArea(useEntitlements());
+
   const [supervisors, setSupervisors] = useState<string[]>(
     area?.supervisors.map((person) => person.id) ?? [],
   );
@@ -970,11 +1076,15 @@ function AreaModal({
     enabled: Boolean(area),
   });
 
+  // Un solicitante no atiende el área, así que tampoco puede supervisarla.
+  const agents = members.filter((member) => !member.isRequester);
+
   const save = useMutation({
     mutationFn: async () => {
       const items = area
-        ? await updateArea(area.id, { name, description, color })
-        : await createArea({ name, description, color, categories: [] });
+        ? await updateArea(area.id, { name, description, color, receivesTickets, supervisorsAttend })
+        : await createArea({ name, description, color, receivesTickets, categories: [] });
+
       // Los supervisores se guardan aparte porque tocan la tabla de personas.
       return area ? await saveSupervisors(area.id, { userIds: supervisors }) : items;
     },
@@ -982,7 +1092,7 @@ function AreaModal({
       onSaved(items);
       onClose();
     },
-    onError: (cause) => onError(cause as Error),
+    onError: (cause) => onError(cause),
   });
 
   return (
@@ -1029,7 +1139,7 @@ function AreaModal({
               type="color"
               value={color}
               onChange={(event) => setColor(event.target.value)}
-              className="h-9 w-12 cursor-pointer rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)]"
+              className="h-9 w-12 cursor-pointer rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)]"
             />
             <span className="font-display text-xs tabular text-[var(--content-ink-dim)]">
               {color}
@@ -1037,23 +1147,64 @@ function AreaModal({
           </div>
         </div>
 
+        <div>
+          <label className="flex items-start gap-2 text-sm text-[var(--content-ink)]">
+            <input
+              type="checkbox"
+              checked={receivesTickets}
+              onChange={(event) => setReceivesTickets(event.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-accent"
+            />
+            <span>
+              Atiende tickets
+              <span className="block text-xs text-[var(--content-ink-dim)]">
+                Si no lo marcas, el área agrupa a su gente pero no aparece como destino al crear o
+                transferir un ticket.
+              </span>
+            </span>
+          </label>
+          {area && area.receivesTickets && !receivesTickets && (
+            <p className="mt-1.5 text-xs text-amber">
+              Sus empleados y supervisores, incluido el de RRHH, pasarán a ser solicitantes. El
+              administrador no cambia.
+            </p>
+          )}
+          {area && area.receivesTickets && !receivesTickets && area.activeTickets > 0 && (
+            <p className="mt-1.5 text-xs text-amber">
+              Tiene {area.activeTickets} {area.activeTickets === 1 ? "ticket" : "tickets"} sin
+              cerrar: seguirán aquí hasta que los resuelvan o los transfieran.
+            </p>
+          )}
+        </div>
+
         {area && (
           <div>
             <label className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
               Supervisores del área
             </label>
-            {members.length === 0 ? (
+            <p className="mb-1.5 text-xs text-[var(--content-ink-dim)]">
+              No cuentan como técnicos del plan.{" "}
+              {supervisorLimit === null
+                ? "Tu plan no limita cuántos hay por área."
+                : `Tu plan permite ${supervisorLimit === 1 ? "uno" : `hasta ${supervisorLimit}`} por área.`}
+            </p>
+            {agents.length === 0 ? (
               <p className="text-xs text-[var(--content-ink-dim)]">
-                El área todavía no tiene personas activas.
+                El área todavía no tiene personas activas que atiendan tickets.
               </p>
             ) : (
               <ul className="max-h-48 space-y-1 overflow-y-auto">
-                {members.map((member) => (
+                {agents.map((member) => (
                   <li key={member.id}>
                     <label className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-[var(--content-ink)] hover:bg-[var(--content-bg)]">
                       <input
                         type="checkbox"
                         checked={supervisors.includes(member.id)}
+                        disabled={
+                          !supervisors.includes(member.id) &&
+                          supervisorLimit !== null &&
+                          supervisors.length >= supervisorLimit
+                        }
                         onChange={(event) =>
                           setSupervisors((current) =>
                             event.target.checked
@@ -1069,6 +1220,21 @@ function AreaModal({
                 ))}
               </ul>
             )}
+            <label className="mt-3 flex items-start gap-2 text-sm text-[var(--content-ink)]">
+              <input
+                type="checkbox"
+                checked={supervisorsAttend}
+                onChange={(event) => setSupervisorsAttend(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-accent"
+              />
+              <span>
+                Los supervisores también atienden tickets
+                <span className="block text-xs text-[var(--content-ink-dim)]">
+                  Si no lo marcas, supervisan y reparten el trabajo, pero no toman tickets ni se les
+                  pueden asignar.
+                </span>
+              </span>
+            </label>
           </div>
         )}
       </div>
@@ -1076,22 +1242,30 @@ function AreaModal({
   );
 }
 
-const DAY_LABEL: Record<number, string> = {
-  1: "L",
-  2: "M",
-  3: "X",
-  4: "J",
-  5: "V",
-  6: "S",
-  7: "D",
-};
+const DAY_LABEL = new Map([
+  [1, "L"],
+  [2, "M"],
+  [3, "X"],
+  [4, "J"],
+  [5, "V"],
+  [6, "S"],
+  [7, "D"],
+]);
 
-const AI_LABEL: Record<keyof Settings["aiEnabled"], string> = {
+type AiFeature = keyof Settings["aiEnabled"];
+
+/** Las funciones de IA, en el orden del esquema de ajustes. */
+const AI_FEATURES = aiFeatures.keyof().options;
+
+const AI_LABEL: Record<AiFeature, string> = {
   suggestArea: "Sugerir área al crear un ticket",
   classify: "Clasificar prioridad y categoría",
   summary: "Resumir la conversación",
   autocomplete: "Autocompletar respuestas",
   detectIncidents: "Detectar incidentes",
+  replacementAdvice: "Sugerir reparar o reemplazar un equipo",
+  repairEstimate: "Estimar el costo de una reparación",
+  reportDraft: "Crear reportes a partir de una descripción",
 };
 
 /** Los plazos se guardan en minutos y se editan en horas: nadie piensa en 1440. */
@@ -1105,13 +1279,27 @@ function ConfiguracionTab() {
   // del administrador: ni se le muestran ni viajan en lo que guarda.
   const isAdmin = me?.role === "admin";
   const { data: settings, isLoading } = useQuery({ queryKey: settingsKey, queryFn: getSettings });
+
+  const { data: aiStatus } = useQuery({
+    queryKey: aiKeys.status,
+    queryFn: getAiStatus,
+    staleTime: 60_000,
+    enabled: isAdmin,
+  });
+
+  // Mientras no responda el servidor no se avisa ni se bloquea nada.
+  const aiUnavailable = aiStatus !== undefined && !aiStatus.configured;
+
   const [draft, setDraft] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [newHoliday, setNewHoliday] = useState("");
+  const [addingHoliday, setAddingHoliday] = useState(false);
 
   // El borrador arranca del servidor y solo se reemplaza cuando llega otro
   // distinto, para no pisar lo que el administrador está escribiendo.
   const [loadedFrom, setLoadedFrom] = useState<Settings | null>(null);
+  // Plan SaaS F2: plazos, jornada y festivos propios son del plan Profesional en adelante.
+  const slaLocked = !useHasFeature("customSla");
+
   if (settings && settings !== loadedFrom) {
     setLoadedFrom(settings);
     setDraft(structuredClone(settings));
@@ -1119,11 +1307,13 @@ function ConfiguracionTab() {
 
   const save = useMutation({
     mutationFn: () => {
-      const { aiEnabled, reportLimits, ...rest } = draft!;
-      return updateSettings(isAdmin ? { ...rest, aiEnabled, reportLimits } : rest);
+      const { aiEnabled, reportLimits, maintenance, ...rest } = draft!;
+
+      return updateSettings(isAdmin ? { ...rest, aiEnabled, reportLimits, maintenance } : rest);
     },
     onSuccess: async (saved) => {
       setError(null);
+      notify("Cambios guardados", SlidersIcon);
       queryClient.setQueryData(settingsKey, saved);
       await queryClient.invalidateQueries({ queryKey: ["tickets"] });
     },
@@ -1143,6 +1333,12 @@ function ConfiguracionTab() {
 
   const patch = (change: Partial<Settings>) => setDraft({ ...draft, ...change });
 
+  // Cerrar antes de recordar dejaría al solicitante sin aviso previo.
+  const onHoldProblem =
+    draft.onHoldAutoCloseDays < draft.onHoldReminderDays
+      ? "El cierre no puede llegar antes que el recordatorio."
+      : null;
+
   return (
     // Seis columnas en escritorio para poder repartir 3 + 2 + 1 tarjetas por fila;
     // en tableta quedan de dos en dos y en el móvil, una debajo de otra.
@@ -1151,12 +1347,14 @@ function ConfiguracionTab() {
         <h3 className="font-display text-sm font-semibold text-[var(--content-ink)]">
           SLA por prioridad (horas laborables)
         </h3>
+        <fieldset disabled={slaLocked} className="space-y-3 disabled:opacity-60">
         <div className="grid grid-cols-[4rem_1fr_1fr] items-center gap-x-2 gap-y-2 text-sm">
           <span />
           <span className="text-xs text-[var(--content-ink-dim)]">1.ª respuesta</span>
           <span className="text-xs text-[var(--content-ink-dim)]">Resolución</span>
           {PRIORITIES.map((priority) => {
             const policy = draft.slaPolicies[priority]!;
+
             return (
               <Fragment key={priority}>
                 <span className="text-[var(--content-ink-dim)]">{PRIORITY_LABEL[priority]}</span>
@@ -1177,7 +1375,7 @@ function ConfiguracionTab() {
                     })
                   }
                   aria-label={`Primera respuesta para prioridad ${PRIORITY_LABEL[priority]}`}
-                  className="w-full min-w-0 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
+                  className="w-full min-w-0 rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
                 />
                 <input
                   type="number"
@@ -1196,7 +1394,7 @@ function ConfiguracionTab() {
                     })
                   }
                   aria-label={`Resolución para prioridad ${PRIORITY_LABEL[priority]}`}
-                  className="w-full min-w-0 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
+                  className="w-full min-w-0 rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
                 />
               </Fragment>
             );
@@ -1206,15 +1404,19 @@ function ConfiguracionTab() {
           El cambio afecta a los tickets nuevos. Los que ya existen conservan el plazo con el que
           nacieron, para que una edición no los venza de golpe.
         </p>
+        </fieldset>
+        {slaLocked && <SlaLockedNote />}
       </Plate>
 
       <Plate className="space-y-3 p-4 lg:col-span-2">
         <h3 className="font-display text-sm font-semibold text-[var(--content-ink)]">
           Jornada laboral
         </h3>
+        <fieldset disabled={slaLocked} className="space-y-3 disabled:opacity-60">
         <div className="flex flex-wrap items-center gap-1.5">
           {[1, 2, 3, 4, 5, 6, 7].map((day) => {
             const active = draft.businessHours.days.includes(day);
+
             return (
               <button
                 key={day}
@@ -1236,7 +1438,7 @@ function ConfiguracionTab() {
                     : "border-[var(--content-border)] text-[var(--content-ink-dim)]"
                 }`}
               >
-                {DAY_LABEL[day]}
+                {DAY_LABEL.get(day)}
               </button>
             );
           })}
@@ -1249,7 +1451,7 @@ function ConfiguracionTab() {
               patch({ businessHours: { ...draft.businessHours, start: event.target.value } })
             }
             aria-label="Hora de apertura"
-            className="rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
+            className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
           />
           <span className="text-[var(--content-ink-dim)]">a</span>
           <input
@@ -1259,9 +1461,10 @@ function ConfiguracionTab() {
               patch({ businessHours: { ...draft.businessHours, end: event.target.value } })
             }
             aria-label="Hora de cierre"
-            className="rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
+            className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1.5 text-[var(--content-ink)]"
           />
         </div>
+        </fieldset>
         <TimezoneSelect
           value={draft.businessHours.timezone}
           onChange={(timezone) => patch({ businessHours: { ...draft.businessHours, timezone } })}
@@ -1276,26 +1479,14 @@ function ConfiguracionTab() {
         <h3 className="font-display text-sm font-semibold text-[var(--content-ink)]">
           Días festivos
         </h3>
-        <div className="flex gap-2">
-          <input
-            type="date"
-            value={newHoliday}
-            onChange={(event) => setNewHoliday(event.target.value)}
-            aria-label="Nuevo día festivo"
-            className="flex-1 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)]"
-          />
-          <button
-            type="button"
-            disabled={!newHoliday || draft.holidays.includes(newHoliday)}
-            onClick={() => {
-              patch({ holidays: [...draft.holidays, newHoliday].sort() });
-              setNewHoliday("");
-            }}
-            className="flex items-center gap-1 rounded-lg border border-[var(--content-border)] px-3 py-2 text-xs font-medium text-[var(--content-ink)] disabled:opacity-40"
-          >
-            <PlusIcon className="h-3.5 w-3.5" /> Añadir
-          </button>
-        </div>
+        <fieldset disabled={slaLocked} className="space-y-3 disabled:opacity-60">
+        <button
+          type="button"
+          onClick={() => setAddingHoliday(true)}
+          className="flex items-center gap-1 rounded-lg border border-[var(--content-border)] px-3 py-2 text-xs font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
+        >
+          <PlusIcon className="h-3.5 w-3.5" /> Añadir festivo
+        </button>
         {draft.holidays.length === 0 ? (
           <p className="text-xs text-[var(--content-ink-dim)]">
             Sin festivos: el SLA solo salta los fines de semana.
@@ -1304,16 +1495,19 @@ function ConfiguracionTab() {
           <ul className="flex flex-wrap gap-1.5">
             {draft.holidays.map((holiday) => (
               <li
-                key={holiday}
+                key={`${holiday.date}-${holiday.annual}`}
                 className="flex items-center gap-1.5 rounded-full border border-[var(--content-border)] px-2.5 py-1 text-xs text-[var(--content-ink)]"
+                title={holiday.annual ? "Se repite cada año" : "Solo esta fecha"}
               >
-                {holiday}
+                {holiday.name && <span className="font-medium">{holiday.name}</span>}
+                <span className="text-[var(--content-ink-dim)]">{holidayLabel(holiday)}</span>
+                {holiday.annual && (
+                  <span className="rounded-full bg-accent/15 px-1.5 text-[10px] font-semibold text-accent-ink">Cada año</span>
+                )}
                 <button
                   type="button"
-                  onClick={() =>
-                    patch({ holidays: draft.holidays.filter((value) => value !== holiday) })
-                  }
-                  aria-label={`Quitar ${holiday}`}
+                  onClick={() => patch({ holidays: draft.holidays.filter((value) => value !== holiday) })}
+                  aria-label={`Quitar ${holiday.name || holiday.date}`}
                   className="text-[var(--content-ink-dim)] hover:text-red"
                 >
                   ×
@@ -1322,6 +1516,17 @@ function ConfiguracionTab() {
             ))}
           </ul>
         )}
+        </fieldset>
+        {slaLocked && <SlaLockedNote />}
+        <HolidayModal
+          open={addingHoliday}
+          existing={draft.holidays}
+          onClose={() => setAddingHoliday(false)}
+          onAdd={(holiday) => {
+            patch({ holidays: [...draft.holidays, holiday].sort((a, b) => a.date.slice(5).localeCompare(b.date.slice(5))) });
+            setAddingHoliday(false);
+          }}
+        />
       </Plate>
 
       {/* Sin la tarjeta de límites (RRHH), los cierres ocupan la fila entera. */}
@@ -1346,10 +1551,16 @@ function ConfiguracionTab() {
         <Field
           label="Cerrar un ticket en espera tras"
           type="number"
-          min="1"
+          min={String(draft.onHoldReminderDays)}
           value={String(draft.onHoldAutoCloseDays)}
           onChange={(event) => patch({ onHoldAutoCloseDays: Number(event.target.value) })}
+          aria-invalid={onHoldProblem !== null}
         />
+        {onHoldProblem && (
+          <p role="alert" className="text-xs text-red">
+            {onHoldProblem}
+          </p>
+        )}
       </Plate>
 
       {isAdmin && (
@@ -1398,18 +1609,22 @@ function ConfiguracionTab() {
             Funciones de inteligencia artificial
           </h3>
           <p className="mb-1 text-xs text-[var(--content-ink-dim)]">
-            Apagarlas no rompe nada: el ticket se crea igual, con el área elegida a mano.
+            Apagarlas no rompe nada: el ticket se crea igual, con el área elegida a mano, y los equipos y las órdenes muestran sus números sin la tarjeta de IA.
           </p>
+          {aiUnavailable && <AiUnavailableNote status={aiStatus} />}
           <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {(Object.keys(AI_LABEL) as (keyof Settings["aiEnabled"])[]).map((key) => (
+            {AI_FEATURES.map((key) => (
               <div
                 key={key}
-                className="flex items-center justify-between gap-3 rounded-lg bg-[var(--content-bg)] px-3 py-2.5 text-sm text-[var(--content-ink)]"
+                className={`flex items-center justify-between gap-3 rounded-lg bg-[var(--content-bg)] px-3 py-2.5 text-sm text-[var(--content-ink)] ${
+                  aiUnavailable ? "opacity-60" : ""
+                }`}
               >
                 <span id={`ia-${key}`}>{AI_LABEL[key]}</span>
                 <Switch
                   labelledBy={`ia-${key}`}
-                  checked={draft.aiEnabled[key]}
+                  disabled={aiUnavailable}
+                  checked={!aiUnavailable && draft.aiEnabled[key]}
                   onChange={(checked) => patch({ aiEnabled: { ...draft.aiEnabled, [key]: checked } })}
                 />
               </div>
@@ -1421,16 +1636,11 @@ function ConfiguracionTab() {
       <div className="flex flex-wrap items-center gap-3 md:col-span-2 lg:col-span-6">
         <button
           onClick={() => save.mutate()}
-          disabled={save.isPending}
+          disabled={save.isPending || onHoldProblem !== null}
           className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-dim disabled:opacity-60"
         >
           {save.isPending ? "Guardando…" : "Guardar cambios"}
         </button>
-        {save.isSuccess && !save.isPending && (
-          <span className="flex items-center gap-1 text-xs text-green">
-            <CheckIcon className="h-3.5 w-3.5" /> Cambios guardados.
-          </span>
-        )}
         {error && (
           <span role="alert" className="text-xs text-red">
             {error}
@@ -1446,10 +1656,12 @@ function Switch({
   checked,
   onChange,
   labelledBy,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   labelledBy: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -1457,8 +1669,9 @@ function Switch({
       role="switch"
       aria-checked={checked}
       aria-labelledby={labelledBy}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed ${
         checked ? "bg-accent" : "bg-[var(--content-border)]"
       }`}
     >
@@ -1494,6 +1707,7 @@ function offsetOf(timeZone: string): string {
     const part = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
       .formatToParts(new Date())
       .find((item) => item.type === "timeZoneName")?.value;
+
     return !part || part === "GMT" ? "UTC+00:00" : part.replace("GMT", "UTC").replace("-", "−");
   } catch {
     return "";
@@ -1504,19 +1718,23 @@ function offsetOf(timeZone: string): string {
  * Todas las zonas IANA que conoce el navegador, agrupadas por continente y con su
  * desfase, para elegir sin tener que escribir `America/La_Paz` de memoria.
  */
+/** Las cuatro opciones del selector de rol, que combinan rol y privilegios. */
+
 function TimezoneSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const groups = useMemo(() => {
-    const supported = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf;
-    const zones = supported ? supported("timeZone") : FALLBACK_TIMEZONES;
+    // Navegadores anteriores a 2022 no la tienen: ahí se usa una lista fija.
+    const zones = "supportedValuesOf" in Intl ? Intl.supportedValuesOf("timeZone") : FALLBACK_TIMEZONES;
     // La guardada siempre está, aunque el navegador no la liste (p. ej. "UTC").
     const all = zones.includes(value) ? zones : [value, ...zones];
     const map = new Map<string, { zone: string; label: string }[]>();
+
     for (const zone of all) {
       const region = zone.includes("/") ? zone.split("/")[0]! : "Otras";
       const city = zone.includes("/") ? zone.slice(region.length + 1) : zone;
       const label = `${city.replace(/_/g, " ").replace(/\//g, " / ")} (${offsetOf(zone)})`;
       map.set(region, [...(map.get(region) ?? []), { zone, label }]);
     }
+
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [value]);
 
@@ -1532,7 +1750,7 @@ function TimezoneSelect({ value, onChange }: { value: string; onChange: (value: 
         id="zona-horaria"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       >
         {groups.map(([region, zones]) => (
           <optgroup key={region} label={region}>
@@ -1550,9 +1768,11 @@ function TimezoneSelect({ value, onChange }: { value: string; onChange: (value: 
 
 function Field({
   label,
+  error,
   ...rest
-}: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+}: { label: string; error?: string | undefined } & React.InputHTMLAttributes<HTMLInputElement>) {
   const id = useId();
+
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
@@ -1560,9 +1780,239 @@ function Field({
       </label>
       <input
         id={id}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${id}-error` : undefined}
         {...rest}
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className={`w-full rounded-lg border bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent ${
+          error ? "border-red" : "border-[var(--field-border)]"
+        }`}
       />
+      {error && (
+        <p id={`${id}-error`} className="mt-1.5 text-xs text-red">
+          {error}
+        </p>
+      )}
     </div>
+  );
+}
+
+/** Selector de área de las fichas de personas; marca las que no atienden tickets. */
+function AreaSelect({
+  areas,
+  value,
+  placeholder,
+  error,
+  note,
+  onChange,
+}: {
+  areas: Area[];
+  value: string;
+  placeholder?: string;
+  error?: string | undefined;
+  note?: string | undefined;
+  onChange: (id: string) => void;
+}) {
+  const id = useId();
+
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
+        Área
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${id}-error` : undefined}
+        className={`w-full rounded-lg border bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] ${
+          error ? "border-red" : "border-[var(--field-border)]"
+        }`}
+      >
+        {placeholder && <option value="">{placeholder}</option>}
+        {areas.map((area) => (
+          <option key={area.id} value={area.id}>
+            {area.receivesTickets ? area.name : `${area.name} (no atiende tickets)`}
+          </option>
+        ))}
+      </select>
+      {error && (
+        <p id={`${id}-error`} className="mt-1.5 text-xs text-red">
+          {error}
+        </p>
+      )}
+      {!error && note && <p className="mt-1.5 text-xs text-amber">{note}</p>}
+    </div>
+  );
+}
+
+/**
+ * Por qué no se pueden encender las funciones de IA. Un plan sin IA no es un
+ * error de instalación: lleva a mejorar el plan, no a buscar una clave.
+ */
+function AiUnavailableNote({ status }: { status: AiStatus }) {
+  const reason = status.unavailableReason ?? "no_key";
+
+  if (reason === "not_in_plan") {
+    return (
+      <p className="flex items-start gap-1.5 rounded-lg bg-[var(--content-bg)] px-3 py-2 text-xs text-[var(--content-ink-dim)]">
+        <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          Tu plan no incluye funciones de inteligencia artificial.{" "}
+          <Link to={PLAN_PATH} className="font-medium text-accent-ink underline-offset-2 hover:underline">
+            Mejora tu plan
+          </Link>{" "}
+          para activarlas: el Profesional trae 500 acciones al mes.
+        </span>
+      </p>
+    );
+  }
+
+  if (reason === "quota_exhausted") {
+    return (
+      <p role="status" className="rounded-lg bg-[var(--content-bg)] px-3 py-2 text-xs text-amber">
+        Usaste las {status.quota?.limit ?? ""} acciones de IA de este mes. Vuelven a estar disponibles el día 1;{" "}
+        <Link to={PLAN_PATH} className="font-medium text-accent-ink underline-offset-2 hover:underline">
+          mejora tu plan
+        </Link>{" "}
+        si necesitas más.
+      </p>
+    );
+  }
+
+  return (
+    <p role="alert" className="rounded-lg bg-[var(--content-bg)] px-3 py-2 text-xs text-red">
+      No se detectó GEMINI_API_KEY en el servidor. Agrégala al .env del backend y reinicia para poder activar estas funciones.
+    </p>
+  );
+}
+
+/** Bajo los ajustes que el plan no deja cambiar: por qué y dónde se cambia. */
+function SlaLockedNote() {
+  const { me } = useAuth();
+
+  return (
+    <p className="flex items-start gap-1.5 text-xs text-[var(--content-ink-dim)]">
+      <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>
+        Tu plan usa los plazos y la jornada por defecto.{" "}
+        {me?.role === "admin" ? (
+          <Link to={PLAN_PATH} className="font-medium text-accent-ink underline-offset-2 hover:underline">
+            Mejora tu plan
+          </Link>
+        ) : (
+          "El administrador puede mejorar el plan"
+        )}{" "}
+        para configurarlos.
+      </span>
+    </p>
+  );
+}
+
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** "25 de diciembre" si es anual; "25 de diciembre de 2026" si es de una sola vez. */
+function holidayLabel(holiday: Holiday): string {
+  const [year, month, day] = holiday.date.split("-").map(Number) as [number, number, number];
+  const base = `${day} de ${MONTHS[month - 1]}`;
+
+  return holiday.annual ? base : `${base} de ${year}`;
+}
+
+/** Al añadir un festivo se pregunta qué se celebra y si vuelve cada año: uno anual no se configura de nuevo. */
+function HolidayModal({
+  open,
+  existing,
+  onClose,
+  onAdd,
+}: {
+  open: boolean;
+  existing: readonly Holiday[];
+  onClose: () => void;
+  onAdd: (holiday: Holiday) => void;
+}) {
+  const [date, setDate] = useState("");
+  const [name, setName] = useState("");
+  const [annual, setAnnual] = useState(true);
+  const [wasOpen, setWasOpen] = useState(open);
+
+  if (open !== wasOpen) {
+    setWasOpen(open);
+
+    if (open) {
+      setDate("");
+      setName("");
+      setAnnual(true);
+    }
+  }
+
+  // Un anual choca con cualquier festivo del mismo día y mes; uno suelto, con la misma fecha o con un anual.
+  const duplicate =
+    Boolean(date) &&
+    existing.some((item) =>
+      annual || item.annual ? item.date.slice(5) === date.slice(5) : item.date === date,
+    );
+  const valid = Boolean(date) && name.trim().length >= 2 && !duplicate;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Añadir día festivo"
+      footer={
+        <>
+          <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-[var(--content-ink-dim)] hover:bg-[var(--content-bg)]">
+            Cancelar
+          </button>
+          <button
+            onClick={() => onAdd({ date, name: name.trim(), annual })}
+            disabled={!valid}
+            className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            Añadir
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field
+          label="¿Qué se celebra?"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Ej. Navidad"
+          maxLength={80}
+        />
+        <Field
+          label="Fecha"
+          type="date"
+          value={date}
+          onChange={(event) => setDate(event.target.value)}
+          error={duplicate ? "Ya hay un festivo ese día" : undefined}
+        />
+        <fieldset>
+          <legend className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">¿Se repite?</legend>
+          <div className="space-y-1.5">
+            {[
+              { value: true, label: "Cada año", hint: "Cuenta ese día y mes todos los años; no hay que volver a configurarlo." },
+              { value: false, label: "Solo esta fecha", hint: "Un feriado puntual, como un día declarado por única vez." },
+            ].map((option) => (
+              <label key={String(option.value)} className="flex items-start gap-2 text-sm text-[var(--content-ink)]">
+                <input
+                  type="radio"
+                  name="holiday-annual"
+                  checked={annual === option.value}
+                  onChange={() => setAnnual(option.value)}
+                  className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+                />
+                <span>
+                  {option.label}
+                  <span className="block text-xs text-[var(--content-ink-dim)]">{option.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </div>
+    </Modal>
   );
 }

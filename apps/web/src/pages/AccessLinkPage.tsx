@@ -6,12 +6,11 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { acceptInvite, readAccessLink, resetPassword } from "../api/admin";
 import { ME_QUERY_KEY } from "../auth/AuthContext";
 import { LogoLockup } from "../components/Logo";
-import { AlertIcon, CheckIcon } from "../components/icons";
+import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon } from "../components/icons";
 
 /**
- * La pantalla a la que lleva el enlace que reparte el administrador. Sirve para
- * las dos cosas —estrenar la cuenta y cambiar una contraseña olvidada— porque el
- * formulario es el mismo y solo cambia lo que se cuenta alrededor (spec §7.7).
+ * Destino del enlace del administrador: estrenar la cuenta o cambiar una contraseña olvidada
+ * (spec §7.7). El formulario es el mismo; solo cambia el texto alrededor.
  */
 export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset" }) {
   const [params] = useSearchParams();
@@ -20,6 +19,7 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
   const token = params.get("token") ?? "";
 
   const [password, setPassword] = useState("");
+  const [revealed, setRevealed] = useState(false);
   const [repeat, setRepeat] = useState("");
   const [touched, setTouched] = useState(false);
 
@@ -63,7 +63,7 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
               Los enlaces caducan y solo se pueden usar una vez. Pídele otro a tu administrador.
             </p>
             <Link
-              to="/"
+              to="/ingresar"
               className="mt-4 inline-block rounded-lg border border-[var(--content-border)] px-3 py-1.5 text-xs font-medium text-[var(--content-ink)]"
             >
               Ir al inicio de sesión
@@ -81,6 +81,7 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
             onSubmit={(event) => {
               event.preventDefault();
               setTouched(true);
+
               if (ready) submit.mutate();
             }}
             className="rounded-2xl border border-[var(--content-border)] bg-[var(--content-surface)] p-6"
@@ -97,15 +98,26 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
             >
               Contraseña
             </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              onBlur={() => setTouched(true)}
-              className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
-            />
+            <div className="relative">
+              <input
+                id="password"
+                type={revealed ? "text" : "password"}
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                onBlur={() => setTouched(true)}
+                className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] py-2 pl-3 pr-10 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
+              />
+              <button
+                type="button"
+                onClick={() => setRevealed((value) => !value)}
+                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[var(--content-ink-dim)] transition-colors hover:text-[var(--content-ink)]"
+                aria-label={revealed ? "Ocultar contraseñas" : "Mostrar contraseñas"}
+                aria-pressed={revealed}
+              >
+                {revealed ? <EyeOffIcon /> : <EyeIcon />}
+              </button>
+            </div>
             {touched && !check.success && (
               <p className="mt-1.5 text-xs text-red">{check.error.issues[0]!.message}</p>
             )}
@@ -118,11 +130,11 @@ export default function AccessLinkPage({ purpose }: { purpose: "invite" | "reset
             </label>
             <input
               id="repeat"
-              type="password"
+              type={revealed ? "text" : "password"}
               autoComplete="new-password"
               value={repeat}
               onChange={(event) => setRepeat(event.target.value)}
-              className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
+              className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
             />
             {mismatch && <p className="mt-1.5 text-xs text-red">Las dos no coinciden.</p>}
 

@@ -1,8 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { AccessLink } from "@tekzaya/shared";
-import { env } from "../../config/env";
+import { tenantWebUrl } from "../../config/env";
+import { compose, sendMail } from "../../mail/mailer";
 import { AppError } from "../../middleware/errors";
+import { Tenant } from "../../models/tenant.model";
 import { User } from "../../models/user.model";
+import { requireTenantId } from "../../tenancy/context";
 
 export type AccessPurpose = "invite" | "reset";
 
@@ -16,7 +19,8 @@ const hash = (token: string): string => createHash("sha256").update(token).diges
  * vez, para que el administrador lo copie; ni el servidor ni la base pueden
  * reconstruirlo después, así que un volcado de la base no abre ninguna cuenta.
  *
- * En la Fase 1 no se envía correo (spec §7.7): el enlace se comparte a mano.
+ * Desde F3 además se envía por correo (`sendAccessLinkMail`); el administrador
+ * lo sigue viendo para compartirlo a mano si el correo no llega.
  */
 export async function issueAccessLink(
   userId: string,
@@ -37,8 +41,10 @@ export async function issueAccessLink(
   );
 
   const path = purpose === "invite" ? "invitacion" : "restablecer";
+  // El subdominio de la empresa: el enlace abre su login, con su marca (plan SaaS §5.1).
+  const tenant = await Tenant.findById(requireTenantId("Enlace de acceso")).select("slug").lean();
   return {
-    url: `${env.WEB_ORIGIN}/${path}?token=${token}`,
+    url: `${tenantWebUrl(tenant!.slug)}/${path}?token=${token}`,
     expiresAt: expiresAt.toISOString(),
   };
 }
@@ -88,5 +94,40 @@ export async function consumeAccessToken(userId: string): Promise<void> {
     {
       $unset: { accessTokenHash: "", accessTokenPurpose: "", accessTokenExpiresAt: "" },
     },
+  );
+}
+
+/** Manda el enlace a la persona, con el nombre y el color de su empresa (plan SaaS §6). */
+export async function sendAccessLinkMail(
+  user: { name: string; email: string },
+  link: AccessLink,
+  purpose: AccessPurpose,
+): Promise<void> {
+  const tenant = await Tenant.findById(requireTenantId("Correo")).select("name branding").lean();
+  const company = tenant?.name ?? "Tekzaya";
+  const hours = Math.round((new Date(link.expiresAt).getTime() - Date.now()) / 3_600_000);
+  const expires = hours >= 48 ? `${Math.round(hours / 24)} días` : `${hours} horas`;
+  await sendMail(
+    compose(
+      user.email,
+      purpose === "invite" ? `Te invitaron a ${company} en Tekzaya` : "Restablece tu contraseña de Tekzaya",
+      purpose === "invite"
+        ? {
+            brand: company,
+            color: tenant?.branding?.primaryColor ?? null,
+            title: `Hola, ${user.name}`,
+            paragraphs: [`Te invitaron al espacio de ${company} en Tekzaya. Elige tu contraseña para entrar.`],
+            action: { label: "Aceptar la invitación", url: link.url },
+            footnote: `El enlace vence en ${expires}.`,
+          }
+        : {
+            brand: company,
+            color: tenant?.branding?.primaryColor ?? null,
+            title: "Restablece tu contraseña",
+            paragraphs: ["Pediste cambiar tu contraseña. Si no fuiste tú, ignora este mensaje: tu contraseña sigue igual."],
+            action: { label: "Elegir una contraseña nueva", url: link.url },
+            footnote: `El enlace vence en ${expires} y sirve una sola vez.`,
+          },
+    ),
   );
 }

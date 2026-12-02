@@ -22,11 +22,26 @@ export function login(input: LoginInput): Promise<MeResponse> {
   });
 }
 
+/** `null` cuando el servidor no tiene `GOOGLE_CLIENT_ID`. */
+export async function getGoogleClientId(): Promise<string | null> {
+  return (await apiFetch("/auth/google/config", z.object({ clientId: z.string().nullable() }))).clientId;
+}
+
+/** Canjea el pase con el que el login de otra empresa manda aquí a la persona. */
+export function redeemHandoff(token: string): Promise<MeResponse> {
+  return apiFetch("/auth/handoff", meResponse, { method: "POST", body: JSON.stringify({ token }) });
+}
+
 export function loginWithGoogle(credential: string): Promise<MeResponse> {
   return apiFetch("/auth/google", meResponse, {
     method: "POST",
     body: JSON.stringify({ credential }),
   });
+}
+
+/** Canjea el enlace de suplantación de la consola (plan SaaS F5, §8.4). */
+export function redeemImpersonation(token: string): Promise<MeResponse> {
+  return apiFetch("/auth/impersonate", meResponse, { method: "POST", body: JSON.stringify({ token }) });
 }
 
 export async function logout(): Promise<void> {
@@ -40,7 +55,7 @@ export function updateMyAvailability(input: UpdateAvailabilityInput): Promise<Me
   });
 }
 
-// ── Mi perfil ───────────────────────────────────────
+// Mi perfil
 
 export function updateMyProfile(input: UpdateProfileInput): Promise<MeResponse> {
   return apiFetch("/me", meResponse, { method: "PATCH", body: JSON.stringify(input) });
@@ -57,6 +72,7 @@ export async function changeMyPassword(input: ChangePasswordInput): Promise<void
 export function uploadMyAvatar(file: File): Promise<MeResponse> {
   const body = new FormData();
   body.append("file", file);
+
   return apiUpload("/me/avatar", meResponse, body);
 }
 

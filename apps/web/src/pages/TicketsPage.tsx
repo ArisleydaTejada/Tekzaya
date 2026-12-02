@@ -14,11 +14,15 @@ import {
   ACTIVE_TICKET_STATUSES,
   formatTicketNumber,
   isSettledStatus,
+  isRequester,
   isSupervisorOf,
+  planAutoAssignment,
   PRIORITIES,
   SETTLED_TICKET_STATUSES,
   PRIORITY_LABEL,
   TICKET_STATUS_LABEL,
+  type AreaWorkloadMember,
+  type AutoAssignment,
   type MeResponse,
   type Priority,
   type TicketListItem,
@@ -26,10 +30,14 @@ import {
   type TicketScope,
   type TicketSort,
   type TicketStatus,
+  TICKET_STATUSES,
+  TICKET_SCOPES,
 } from "@tekzaya/shared";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type KeyboardEventHandler } from "react";
-import { Link } from "react-router-dom";
+import { motion } from "motion/react";
+import { useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { useRowLink } from "../lib/useRowLink";
 import { ticketsCsvUrl } from "../api/stats";
 import {
   areaKeys,
@@ -42,6 +50,7 @@ import {
   updateTicket,
 } from "../api/tickets";
 import { useAuth } from "../auth/AuthContext";
+import { useHasFeature } from "../auth/plan";
 import { Avatar, AvatarStack } from "../components/Avatar";
 import { AreaTag, PriorityBadge, StatusBadge } from "../components/badges";
 import { SlaTimeline } from "../components/SlaTimeline";
@@ -54,24 +63,26 @@ import {
   MergeIcon,
   PaperclipIcon,
   SearchIcon,
+  SparkleIcon,
   StarIcon,
   UserPlusIcon,
 } from "../components/icons";
+import { AwayTag, LoadBar } from "../components/Workload";
+import { MemberOrderToggle, sortMembers, type MemberOrder } from "../components/MemberOrder";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { Plate } from "../components/Plate";
 import { formatWhen } from "../lib/format";
+import { useOverflowFade } from "../lib/useOverflowFade";
+import { oneOf } from "../lib/oneOf";
 
-type ViewMode = "lista" | "grupos" | "kanban";
+const VIEW_MODES = ["lista", "grupos", "kanban"] as const;
+
+type ViewMode = (typeof VIEW_MODES)[number];
 
 /**
- * Lo que está sin repartir abre la fila porque es lo único que nadie está
- * mirando todavía; después, lo propio de cada quien. "Mis solicitudes" baja a
- * donde estaba "Sin asignar": es la pestaña del otro sombrero —cuando uno pide
- * en vez de atender— y no compite con la bandeja de trabajo.
- *
- * "Resueltos" cierra la serie antes de "Todos": es el archivo, y se consulta
- * cuando ya se sabe lo que se busca.
+ * "Sin asignar" abre porque nadie lo mira aún; "Mis solicitudes" baja: es de quien pide, no de quien atiende.
+ * "Resueltos" va antes de "Todos": es el archivo.
  */
 const TABS: { scope: TicketScope; label: string }[] = [
   { scope: "unassigned", label: "Sin asignar" },
@@ -82,14 +93,18 @@ const TABS: { scope: TicketScope; label: string }[] = [
   { scope: "all", label: "Todos" },
 ];
 
-/**
- * El desplegable de estado solo ofrece lo que la pestaña puede contener. En una
- * bandeja de trabajo, elegir "Cerrado" devolvía una lista vacía sin explicar por
- * qué: el alcance ya había descartado los cerrados antes de llegar al filtro.
- */
+/** El solicitante no atiende su área: solo sigue lo que pidió (docs/DOCUMENTACION_TECNICA.md §13.2). */
+const REQUESTER_TABS: { scope: TicketScope; label: string }[] = [
+  { scope: "mine", label: "Mis solicitudes" },
+  { scope: "settled", label: "Resueltas" },
+];
+
+/** Solo los estados que la pestaña puede contener: el alcance ya descartó, por ejemplo, los cerrados. */
 function statusOptionsFor(scope: TicketScope): readonly TicketStatus[] {
   if (scope === "settled") return SETTLED_TICKET_STATUSES;
+
   if (scope === "mine" || scope === "all") return ALL_FILTER_STATUSES;
+
   return ACTIVE_TICKET_STATUSES;
 }
 
@@ -124,9 +139,11 @@ const kanbanKeyboardCoordinates: KeyboardCoordinateGetter = (event, { currentCoo
   if (event.code === "ArrowRight") {
     return { ...currentCoordinates, x: currentCoordinates.x + KANBAN_COLUMN_STEP };
   }
+
   if (event.code === "ArrowLeft") {
     return { ...currentCoordinates, x: currentCoordinates.x - KANBAN_COLUMN_STEP };
   }
+
   return undefined;
 };
 
@@ -134,9 +151,16 @@ const kanbanKeyboardCoordinates: KeyboardCoordinateGetter = (event, { currentCoo
 function kanbanAnnouncements(tickets: TicketListItem[]): Announcements {
   const nameOf = (id: string | number) => {
     const ticket = tickets.find((item) => item.id === id);
+
     return ticket ? formatTicketNumber(ticket.number) : "El ticket";
   };
-  const columnOf = (id: string | number) => TICKET_STATUS_LABEL[id as TicketStatus] ?? String(id);
+
+  const columnOf = (id: string | number) => {
+    const status = oneOf(TICKET_STATUSES, id);
+
+    return status ? TICKET_STATUS_LABEL[status] : String(id);
+  };
+
   return {
     onDragStart: ({ active }) => `${nameOf(active.id)} levantado.`,
     onDragOver: ({ active, over }) =>
@@ -153,22 +177,60 @@ const KANBAN_INSTRUCTIONS =
   "Pulsa Espacio o Intro para levantar la tarjeta, las flechas izquierda y derecha para " +
   "cambiar de columna, y Espacio o Intro otra vez para soltarla. Escape cancela.";
 
-/**
- * Qué hacer con quien ya atendía el ticket. `setAssignees` sustituye la lista
- * entera, así que "sumar" es cosa del cliente: se envía la unión de los de antes
- * y los nuevos. No hay un endpoint que añada, y tampoco hace falta.
- */
+/** `setAssignees` sustituye la lista entera, así que "sumar" envía la unión de los de antes y los nuevos. */
 type AssignMode = "add" | "replace";
 
 export default function TicketsPage() {
   const queryClient = useQueryClient();
   const { me } = useAuth();
-  const [scope, setScope] = useState<TicketScope>("area");
-  const [view, setView] = useState<ViewMode>("lista");
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<TicketStatus | "">("");
-  const [priorityFilter, setPriorityFilter] = useState<Priority | "">("");
+  /*
+   * Pestaña, prioridad y vista arrancan de la URL: las fichas del tablero enlazan a
+   * "?scope=area&priority=urgent" y la vista kanban se puede compartir o recargar.
+   */
+  const [params, setParams] = useSearchParams();
+  const tabsFade = useOverflowFade<HTMLDivElement>();
+  const requester = Boolean(me && isRequester(me));
+  const tabs = requester ? REQUESTER_TABS : TABS;
+  // Sin pestaña en la URL se abre "Asignados a mí": lo primero es lo que le toca a quien entra.
+  // Si el enlace pide otra (las fichas del tablero), manda el enlace.
+  const [scopeState, setScope] = useState<TicketScope>(() => oneOf(TICKET_SCOPES, params.get("scope") ?? "") ?? "assigned");
+  // Una pestaña que su rol no tiene (un enlace viejo, "Asignados a mí" por defecto) cae en la primera.
+  const scope = tabs.some((tab) => tab.scope === scopeState) ? scopeState : tabs[0]!.scope;
+  const [viewState, setViewState] = useState<ViewMode>(() => oneOf(VIEW_MODES, params.get("vista") ?? "") ?? "lista");
+  // Kanban y grupos son para quien mueve tickets; quien solo pide ve la lista.
+  const view: ViewMode = requester ? "lista" : viewState;
+  const [search, setSearch] = useState(() => params.get("q") ?? "");
+  // La búsqueda de la barra lateral llega como "?q=": si cambia estando ya aquí, se adopta.
+  const [lastQuery, setLastQuery] = useState(params.get("q"));
+
+  // Las fichas del tablero del solicitante enlazan a "?status=on_hold".
+  const [statusFilter, setStatusFilter] = useState<TicketStatus | "">(() => oneOf(TICKET_STATUSES, params.get("status") ?? "") ?? "");
+  const [priorityFilter, setPriorityFilter] = useState<Priority | "">(() => oneOf(PRIORITIES, params.get("priority") ?? "") ?? "");
+
+  function setView(next: ViewMode) {
+    setViewState(next);
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current);
+
+        if (next === "lista") updated.delete("vista");
+        else updated.set("vista", next);
+
+        return updated;
+      },
+      { replace: true },
+    );
+  }
+
   const [page, setPage] = useState(1);
+
+  if (params.get("q") !== lastQuery) {
+    setLastQuery(params.get("q"));
+    setSearch(params.get("q") ?? "");
+    setScope(oneOf(TICKET_SCOPES, params.get("scope") ?? "") ?? scope);
+    setPage(1);
+  }
+
   const [moveError, setMoveError] = useState<string | null>(null);
   const [sort, setSort] = useState<TicketSort>("sla");
   const [dir, setDir] = useState<"asc" | "desc">("asc");
@@ -184,9 +246,9 @@ export default function TicketsPage() {
     limit: view === "kanban" ? 100 : PAGE_SIZE,
     sort,
     dir,
-    ...(search.trim() ? { q: search.trim() } : {}),
-    ...(statusFilter ? { status: [statusFilter] } : {}),
-    ...(priorityFilter ? { priority: [priorityFilter] } : {}),
+    q: search.trim() || undefined,
+    status: statusFilter ? [statusFilter] : undefined,
+    priority: priorityFilter ? [priorityFilter] : undefined,
   };
 
   const { data, isLoading, isError, error } = useQuery({
@@ -198,7 +260,7 @@ export default function TicketsPage() {
   // Los contadores de las pestañas son la misma consulta pidiendo una sola fila:
   // lo que interesa de la respuesta es el total, no los tickets.
   const counts = useQueries({
-    queries: TABS.map((tab) => ({
+    queries: tabs.map((tab) => ({
       queryKey: [...ticketKeys.list({ scope: tab.scope, limit: 1 }), "count"],
       queryFn: () => listTickets({ scope: tab.scope, limit: 1 }),
       staleTime: 30_000,
@@ -216,16 +278,13 @@ export default function TicketsPage() {
     setScope(next);
     setPage(1);
     setSelected([]);
+
     // El estado elegido puede no existir en la pestaña de destino —"Cerrado" al
     // saltar de Resueltos a Mi área—, y arrastrarlo dejaría la tabla vacía.
     if (statusFilter && !statusOptionsFor(next).includes(statusFilter)) setStatusFilter("");
   }
 
-  /**
-   * Pulsar una cabecera ordena por ella; pulsarla otra vez da la vuelta. El
-   * servidor es quien ordena, porque la tabla esta paginada y reordenar las 25
-   * filas visibles no es reordenar los tickets que hay detras.
-   */
+  /** Ordena el servidor: la tabla está paginada y reordenar las 25 filas visibles no ordena los tickets. */
   function sortBy(column: TicketSort) {
     if (sort === column) {
       setDir((current) => (current === "asc" ? "desc" : "asc"));
@@ -233,6 +292,7 @@ export default function TicketsPage() {
       setSort(column);
       setDir("asc");
     }
+
     setPage(1);
   }
 
@@ -242,8 +302,9 @@ export default function TicketsPage() {
 
   async function moveTo(ticket: TicketListItem, status: TicketStatus, note?: string) {
     setMoveError(null);
+
     try {
-      await updateTicket(ticket.id, { status, ...(note ? { note } : {}) });
+      await updateTicket(ticket.id, { status, note: note || undefined });
       await queryClient.invalidateQueries({ queryKey: ticketKeys.all });
     } catch (cause) {
       // El tablero vuelve solo a su sitio: la tarjeta nunca se movió en la base.
@@ -251,13 +312,10 @@ export default function TicketsPage() {
     }
   }
 
-  /**
-   * Mover una tarjeta a «Asignado» es asignarla, no solo cambiarle la etiqueta:
-   * quien la arrastra se la queda. El estado lo pone el servidor al guardar los
-   * responsables, así que no hace falta un segundo PATCH detrás.
-   */
+  /** Soltar en «Asignado» asigna a quien arrastra; el servidor pone el estado al guardar responsables. */
   async function takeOnDrop(ticket: TicketListItem) {
     setMoveError(null);
+
     try {
       await takeTicket(ticket.id);
       await queryClient.invalidateQueries({ queryKey: ticketKeys.all });
@@ -269,6 +327,7 @@ export default function TicketsPage() {
   /** Lo mismo, pero el supervisor elige a quién en vez de quedárselo. */
   async function assignOnDrop(ticket: TicketListItem, assigneeIds: string[]) {
     setMoveError(null);
+
     try {
       await setAssignees(ticket.id, { assigneeIds });
       await queryClient.invalidateQueries({ queryKey: ticketKeys.all });
@@ -279,13 +338,10 @@ export default function TicketsPage() {
 
   const picked = items.filter((ticket) => selected.includes(ticket.id));
 
-  /**
-   * Quedarse los tickets marcados. Van de uno en uno porque el servidor asigna
-   * ticket a ticket; si alguno se cae, lo que ya se asignó sigue asignado y el
-   * aviso dice cuál falló en vez de fingir que no pasó nada.
-   */
+  /** De uno en uno porque el servidor asigna ticket a ticket; si alguno falla, el aviso dice cuál. */
   async function takeSelected() {
     setMoveError(null);
+
     for (const ticket of picked) {
       try {
         await takeTicket(ticket.id);
@@ -298,6 +354,7 @@ export default function TicketsPage() {
         break;
       }
     }
+
     setSelected([]);
     await queryClient.invalidateQueries({ queryKey: ticketKeys.all });
   }
@@ -305,6 +362,7 @@ export default function TicketsPage() {
   /** Lo mismo para el supervisor, con la gente que eligió en el modal. */
   async function assignSelected(assigneeIds: string[], mode: AssignMode) {
     setMoveError(null);
+
     for (const ticket of picked) {
       try {
         // "Sumar" se resuelve ticket a ticket, porque cada uno parte de los suyos.
@@ -312,6 +370,7 @@ export default function TicketsPage() {
           mode === "add"
             ? [...new Set([...ticket.assignees.map((person) => person.id), ...assigneeIds])]
             : assigneeIds;
+
         await setAssignees(ticket.id, { assigneeIds: next });
       } catch (cause) {
         setMoveError(
@@ -322,21 +381,44 @@ export default function TicketsPage() {
         break;
       }
     }
+
     setAssignOpen(false);
     setSelected([]);
     await queryClient.invalidateQueries({ queryKey: ticketKeys.all });
   }
 
+  /** El reparto automático ya confirmado: cada ticket a su persona, de uno en uno. */
+  async function autoAssignSelected(plan: AutoAssignment[]) {
+    setMoveError(null);
+
+    for (const { ticketId, assigneeId } of plan) {
+      try {
+        await setAssignees(ticketId, { assigneeIds: [assigneeId] });
+      } catch (cause) {
+        const ticket = picked.find((item) => item.id === ticketId);
+        setMoveError(
+          `${ticket ? formatTicketNumber(ticket.number) : "Un ticket"}: ${
+            cause instanceof Error ? cause.message : "no se pudo asignar"
+          }`,
+        );
+        break;
+      }
+    }
+
+    setAssignOpen(false);
+    setSelected([]);
+    await queryClient.invalidateQueries({ queryKey: ticketKeys.all });
+    await queryClient.invalidateQueries({ queryKey: areaKeys.all });
+  }
+
   return (
     <div>
       <PageHeader
-        title="Tickets"
+        title={requester ? "Mis solicitudes" : "Tickets"}
         actions={
           /*
-           * El CSV lo arma el servidor con los filtros actuales, no el navegador:
-           * aquí solo está la página que se está viendo, y el archivo tiene que
-           * traer todo lo que coincide. Es también lo que garantiza que la
-           * exportación nunca lleve notas internas (spec §7.2.4).
+           * El CSV lo arma el servidor con los filtros actuales: trae todo lo que coincide
+           * y garantiza que nunca lleve notas internas (spec §7.2.4).
            */
           <a
             href={ticketsCsvUrl(query)}
@@ -349,24 +431,40 @@ export default function TicketsPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap gap-1 border-b border-[var(--content-border)]">
-        {TABS.map((tab, index) => (
+      {/* En el móvil no caben las seis pestañas: el borde se difumina mientras quedan más a la derecha. */}
+      <div
+        ref={tabsFade.ref}
+        className={`mb-4 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--content-border)] [scrollbar-width:none] ${tabsFade.fadeClass}`}
+      >
+        {tabs.map((tab, index) => (
           <button
             key={tab.scope}
+            aria-pressed={scope === tab.scope}
             onClick={() => changeScope(tab.scope)}
-            className={`relative flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium transition-colors ${
+            // La activa es una pestaña de carpeta: fondo de tarjeta y borde arriba y a los lados,
+            // y tapa la línea inferior de la fila (una sombra interior del contenedor).
+            className={`relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg px-3 py-2.5 text-sm font-medium transition-colors ${
               scope === tab.scope
                 ? "text-accent-ink"
                 : "text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
             }`}
           >
-            {tab.label}
-            <span className="rounded-full bg-[var(--content-surface)] px-1.5 py-0.5 font-display text-[10px] tabular">
+            {scope === tab.scope && (
+              <motion.span
+                layoutId="tickets-tab"
+                aria-hidden="true"
+                className="absolute inset-0 rounded-t-lg border border-b-0 border-[var(--content-border)] bg-[var(--content-surface)]"
+                transition={{ type: "spring", duration: 0.3, bounce: 0.1 }}
+              />
+            )}
+            <span className="relative">{tab.label}</span>
+            <span
+              className={`relative rounded-full px-1.5 py-0.5 font-display text-[10px] tabular ${
+                scope === tab.scope ? "bg-accent/10" : "bg-[var(--content-surface)]"
+              }`}
+            >
               {counts[index]?.data?.total ?? "—"}
             </span>
-            {scope === tab.scope && (
-              <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-accent" />
-            )}
           </button>
         ))}
       </div>
@@ -382,17 +480,17 @@ export default function TicketsPage() {
             }}
             aria-label="Buscar tickets"
             placeholder="Buscar por número o título…"
-            className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] py-2 pl-9 pr-3 text-sm text-[var(--content-ink)] outline-none placeholder:text-[var(--content-ink-dim)] focus:border-accent focus:ring-2 focus:ring-accent/25"
+            className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] py-2 pl-9 pr-3 text-sm text-[var(--content-ink)] outline-none placeholder:text-[var(--content-ink-dim)] focus:border-accent focus:ring-2 focus:ring-accent/25"
           />
         </div>
         <select
           aria-label="Filtrar por estado"
           value={statusFilter}
           onChange={(event) => {
-            setStatusFilter(event.target.value as TicketStatus | "");
+            setStatusFilter(oneOf(TICKET_STATUSES, event.target.value) ?? "");
             setPage(1);
           }}
-          className="rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-2.5 py-2 text-sm text-[var(--content-ink)]"
+          className="rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2.5 py-2 text-sm text-[var(--content-ink)]"
         >
           <option value="">Todos los estados</option>
           {statusOptionsFor(scope).map((status) => (
@@ -405,10 +503,10 @@ export default function TicketsPage() {
           aria-label="Filtrar por prioridad"
           value={priorityFilter}
           onChange={(event) => {
-            setPriorityFilter(event.target.value as Priority | "");
+            setPriorityFilter(oneOf(PRIORITIES, event.target.value) ?? "");
             setPage(1);
           }}
-          className="rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-2.5 py-2 text-sm text-[var(--content-ink)]"
+          className="rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2.5 py-2 text-sm text-[var(--content-ink)]"
         >
           <option value="">Toda prioridad</option>
           {PRIORITIES.map((priority) => (
@@ -417,14 +515,15 @@ export default function TicketsPage() {
             </option>
           ))}
         </select>
+        {!requester && (
         <div className="ml-auto flex rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] p-0.5">
           {(
             [
-              { id: "lista", icon: ListIcon },
-              { id: "grupos", icon: GroupIcon },
-              { id: "kanban", icon: KanbanIcon },
-            ] as { id: ViewMode; icon: typeof ListIcon }[]
-          ).map(({ id, icon: Icon }) => (
+              { id: "lista", label: "Lista", icon: ListIcon },
+              { id: "grupos", label: "Grupos", icon: GroupIcon },
+              { id: "kanban", label: "Kanban", icon: KanbanIcon },
+            ] satisfies { id: ViewMode; label: string; icon: typeof ListIcon }[]
+          ).map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               aria-pressed={view === id}
@@ -432,16 +531,23 @@ export default function TicketsPage() {
                 setView(id);
                 setPage(1);
               }}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium capitalize transition-colors ${
-                view === id
-                  ? "bg-accent text-white"
-                  : "text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
+              className={`relative flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                view === id ? "text-white" : "text-[var(--content-ink-dim)] hover:text-[var(--content-ink)]"
               }`}
             >
-              <Icon className="h-3.5 w-3.5" /> {id}
+              {view === id && (
+                <motion.span
+                  layoutId="tickets-view"
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-md bg-accent"
+                  transition={{ type: "spring", duration: 0.3, bounce: 0.1 }}
+                />
+              )}
+              <Icon className="relative h-3.5 w-3.5" aria-hidden="true" /> <span className="relative">{label}</span>
             </button>
           ))}
         </div>
+        )}
       </div>
 
       {moveError && (
@@ -491,6 +597,7 @@ export default function TicketsPage() {
           </button>
         </Plate>
       ) : view === "lista" ? (
+        <div key="lista" className="fade-in">
         <ListView
           tickets={items}
           sort={sort}
@@ -498,10 +605,16 @@ export default function TicketsPage() {
           onSort={sortBy}
           selected={selected}
           onSelectedChange={setSelected}
+          selectable={!requester}
+          sameArea={scope === "area"}
         />
+        </div>
       ) : view === "grupos" ? (
-        <GroupedView tickets={items} />
+        <div key="grupos" className="fade-in">
+          <GroupedView tickets={items} />
+        </div>
       ) : (
+        <div key="kanban" className="fade-in">
         <KanbanView
           tickets={items}
           me={me}
@@ -509,6 +622,7 @@ export default function TicketsPage() {
           onTake={takeOnDrop}
           onAssign={assignOnDrop}
         />
+        </div>
       )}
 
       <AssignTicketsModal
@@ -516,6 +630,7 @@ export default function TicketsPage() {
         me={me}
         onClose={() => setAssignOpen(false)}
         onConfirm={assignSelected}
+        onAutoAssign={autoAssignSelected}
       />
 
       <MergeSelectionModal
@@ -560,17 +675,8 @@ export default function TicketsPage() {
 }
 
 /**
- * Barra de lo marcado. Aparece con el primer ticket seleccionado y se queda
- * hasta que se limpia: mientras haya algo marcado hay una acción pendiente.
- *
- * Fusionar necesita dos — uno absorbe y el otro se cierra dentro. Con uno solo,
- * el botón sigue a la vista pero apagado y diciendo por qué, en vez de aparecer
- * de la nada al marcar el segundo.
- *
- * Repartir trabajo es la otra cosa que se hace sobre varios tickets a la vez, y
- * depende de quién mira: el supervisor del área y el administrador eligen a
- * quién —ese botón abre el mismo reparto de siempre—, y el resto del área solo
- * puede quedárselos, que es lo que dice su botón (spec §7.4).
+ * Fusionar necesita dos: con uno, el botón sigue visible pero apagado y dice por qué. Repartir
+ * depende del rol: supervisor y administrador eligen a quién; el resto se los queda (spec §7.4).
  */
 function SelectionBar({
   tickets,
@@ -607,6 +713,7 @@ function SelectionBar({
   // Quien supervisa todas las áreas marcadas reparte; quien solo pertenece a
   // ellas se los queda. El administrador entra por las dos puertas.
   const supervises = picked.length > 0 && Boolean(me) && picked.every((ticket) => isSupervisorOf(me!, ticket.area.id));
+
   const belongs =
     picked.length > 0 &&
     Boolean(me) &&
@@ -657,12 +764,7 @@ function SelectionBar({
   );
 }
 
-/**
- * Fusionar lo que se marcó en la tabla. Lo único que esta pantalla tiene que
- * preguntar, y la lista no sabe, es cuál de los marcados es el principal: el que
- * se queda abierto y absorbe a los demás. Por defecto, el más antiguo, que suele
- * ser el que ya lleva conversación encima.
- */
+/** Lo único que hay que preguntar es cuál queda como principal; por defecto, el más antiguo. */
 function MergeSelectionModal({
   open,
   tickets,
@@ -682,8 +784,10 @@ function MergeSelectionModal({
   const [error, setError] = useState<string | null>(null);
 
   const [wasOpen, setWasOpen] = useState(open);
+
   if (open !== wasOpen) {
     setWasOpen(open);
+
     if (open) {
       setPrincipalId(oldest?.id ?? "");
       setReason("");
@@ -759,7 +863,7 @@ function MergeSelectionModal({
                   Principal
                 </span>
               ) : (
-                <span className="shrink-0 text-[10px] text-[var(--content-ink-dim)]">se cierra</span>
+                <span className="shrink-0 text-xs text-[var(--content-ink-dim)]">se cierra</span>
               )}
               <span className="shrink-0 text-xs text-[var(--content-ink-dim)]">
                 {ticket.requester.name} · {formatWhen(ticket.createdAt)}
@@ -795,7 +899,7 @@ function MergeSelectionModal({
         value={reason}
         onChange={(event) => setReason(event.target.value)}
         placeholder="Ej. Mismo fallo de wifi en Ventas"
-        className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+        className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
       />
     </Modal>
   );
@@ -805,6 +909,9 @@ function TicketLink({ ticket }: { ticket: TicketListItem }) {
   return (
     <Link
       to={`/tickets/${formatTicketNumber(ticket.number)}`}
+      // `j`/`k` recorren estas filas; el title deja leer el título completo cuando se corta.
+      data-nav-row
+      title={ticket.title}
       className="flex min-w-0 items-center gap-1.5 hover:underline"
     >
       <span className="truncate">{ticket.title}</span>
@@ -832,7 +939,9 @@ function Th({
   if (!column || !onSort) {
     return <th className="px-3 py-2.5 font-medium">{label}</th>;
   }
+
   const active = sort === column;
+
   return (
     <th
       className="px-3 py-2.5 font-medium"
@@ -860,6 +969,8 @@ function ListView({
   onSort,
   selected,
   onSelectedChange,
+  selectable = true,
+  sameArea = false,
 }: {
   tickets: TicketListItem[];
   sort: TicketSort;
@@ -867,7 +978,12 @@ function ListView({
   onSort: (column: TicketSort) => void;
   selected: string[];
   onSelectedChange: (next: string[]) => void;
+  /** Sin casillas: quien solo pide no tiene acciones masivas que hacer. */
+  selectable?: boolean;
+  /** Todas las filas son del área de quien mira: no hace falta repetir el chip. */
+  sameArea?: boolean;
 }) {
+  const rowLink = useRowLink();
   const pageIds = tickets.map((ticket) => ticket.id);
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
 
@@ -888,112 +1004,186 @@ function ListView({
   }
 
   return (
-    <Plate className="overflow-x-auto">
-      <table className="w-full min-w-[1040px] border-collapse text-sm">
-        <thead>
-          <tr className="border-b border-[var(--content-border)] text-left text-xs text-[var(--content-ink-dim)]">
-            <th className="w-10 px-3 py-2.5">
-              <input
-                type="checkbox"
-                checked={allOnPage}
-                onChange={(event) => togglePage(event.target.checked)}
-                aria-label="Seleccionar los tickets de esta página"
-                className="h-4 w-4 accent-accent"
-              />
-            </th>
-            <Th label="ID" column="number" sort={sort} dir={dir} onSort={onSort} />
-            <Th label="Estado" column="status" sort={sort} dir={dir} onSort={onSort} />
-            <Th label="Título" column="title" sort={sort} dir={dir} onSort={onSort} />
-            <Th label="Solicitante" column="requester" sort={sort} dir={dir} onSort={onSort} />
-            <Th label="Área / categoría" column="area" sort={sort} dir={dir} onSort={onSort} />
-            {/* Un ticket puede tener varios responsables: no hay un valor por el
-                que ordenar sin inventarse cuál de ellos manda. */}
-            <Th label="Responsables" />
-            <Th label="Creado" column="created" sort={sort} dir={dir} onSort={onSort} />
-            <Th label="SLA" column="sla" sort={sort} dir={dir} onSort={onSort} />
-            <Th label="Prioridad" column="priority" sort={sort} dir={dir} onSort={onSort} />
-          </tr>
-        </thead>
-        <tbody>
-          {tickets.map((ticket) => (
-            <tr
+    <>
+      {/* Hasta `lg`, tarjetas: la tabla de diez columnas solo cabe con la barra lateral a la vista. */}
+      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:hidden">
+        {tickets.map((ticket) => {
+          const number = formatTicketNumber(ticket.number);
+          const isSelected = selected.includes(ticket.id);
+
+          return (
+            <li
               key={ticket.id}
-              className={`border-b border-[var(--content-border)] last:border-0 hover:bg-[var(--content-bg)] ${
-                selected.includes(ticket.id) ? "bg-accent/5" : ""
+              {...rowLink(`/tickets/${number}`)}
+              className={`flex cursor-pointer gap-1 rounded-xl border border-[var(--content-border)] bg-[var(--content-surface)] py-1.5 pr-3 hover:border-accent/40 ${
+                isSelected ? "bg-accent/5" : ""
               }`}
             >
-              <td className="px-3 py-2.5">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(ticket.id)}
-                  onChange={(event) => toggle(ticket.id, event.target.checked)}
-                  aria-label={`Seleccionar ${formatTicketNumber(ticket.number)}`}
-                  className="h-4 w-4 accent-accent"
-                />
-              </td>
-              <td className="px-3 py-2.5 font-display tabular text-[var(--content-ink)]">
-                {formatTicketNumber(ticket.number)}
-              </td>
-              <td className="px-3 py-2.5">
-                <StatusBadge status={ticket.status} />
-              </td>
-              <td className="max-w-[220px] px-3 py-2.5 text-[var(--content-ink)]">
-                <TicketLink ticket={ticket} />
+              {selectable ? (
+                <label className="flex shrink-0 cursor-pointer items-start p-3">
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={(event) => toggle(ticket.id, event.target.checked)}
+                    aria-label={`Seleccionar ${number}`}
+                    className="h-4 w-4 accent-accent"
+                  />
+                </label>
+              ) : (
+                <span className="w-3 shrink-0" aria-hidden="true" />
+              )}
+              <div className="min-w-0 flex-1 py-1.5">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs tabular text-[var(--content-ink-dim)]">{number}</span>
+                  <PriorityBadge priority={ticket.priority} />
+                </span>
+                <span className="mt-0.5 block font-medium text-[var(--content-ink)]">
+                  <TicketLink ticket={ticket} />
+                </span>
                 {ticket.incidentLabel && (
-                  <span
-                    title={`Incidente: ${ticket.incidentLabel}`}
-                    className="mt-0.5 flex items-center gap-1 text-[10px] font-medium text-amber"
-                  >
+                  <span className="mt-0.5 flex items-center gap-1 text-xs font-medium text-amber">
                     <AlertIcon className="h-3 w-3 shrink-0" />
                     <span className="truncate">{ticket.incidentLabel}</span>
                   </span>
                 )}
-              </td>
-              <td className="px-3 py-2.5 text-[var(--content-ink-dim)]">
-                {ticket.requester.name}
-              </td>
-              <td className="px-3 py-2.5">
-                <AreaTag area={ticket.area} />
-                {ticket.categoryName && (
-                  <span className="ml-1.5 text-xs text-[var(--content-ink-dim)]">
-                    {ticket.categoryName}
+                <span className="mt-1 block truncate text-xs text-[var(--content-ink-dim)]">
+                  {ticket.requester.name} · {ticket.area.name}
+                  {ticket.categoryName && ` · ${ticket.categoryName}`}
+                </span>
+                <span className="mt-2 flex flex-wrap items-center gap-2">
+                  <StatusBadge status={ticket.status} />
+                  <SlaTimeline sla={ticket} status={ticket.status} />
+                  <span className="ml-auto">
+                    {ticket.assignees.length ? (
+                      <AvatarStack users={ticket.assignees} />
+                    ) : (
+                      <span className="text-xs text-[var(--content-ink-dim)]">Sin asignar</span>
+                    )}
                   </span>
-                )}
-              </td>
-              <td className="px-3 py-2.5">
-                {ticket.assignees.length ? (
-                  <AvatarStack users={ticket.assignees} />
-                ) : (
-                  <span className="text-xs text-[var(--content-ink-dim)]">Sin asignar</span>
-                )}
-              </td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-[var(--content-ink-dim)]">
-                {formatWhen(ticket.createdAt)}
-              </td>
-              <td className="px-3 py-2.5">
-                {/* El margen, no el adjetivo: entre veinte filas lo que se
-                    compara es cuánto falta, y el detalle se abre encima. */}
-                <SlaTimeline sla={ticket} status={ticket.status} />
-              </td>
-              <td className="px-3 py-2.5">
-                <PriorityBadge priority={ticket.priority} />
-              </td>
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <Plate className="relative hidden overflow-x-auto lg:block">
+        <table className="w-full min-w-[1040px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-[var(--content-border)] text-left text-xs text-[var(--content-ink-dim)]">
+              {selectable && (
+                <th className="w-10 px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={allOnPage}
+                    onChange={(event) => togglePage(event.target.checked)}
+                    aria-label="Seleccionar los tickets de esta página"
+                    className="h-4 w-4 accent-accent"
+                  />
+                </th>
+              )}
+              <Th label="ID" column="number" sort={sort} dir={dir} onSort={onSort} />
+              <Th label="Estado" column="status" sort={sort} dir={dir} onSort={onSort} />
+              <Th label="Título" column="title" sort={sort} dir={dir} onSort={onSort} />
+              <Th label="Solicitante" column="requester" sort={sort} dir={dir} onSort={onSort} />
+              <Th label={sameArea ? "Categoría" : "Área / categoría"} column="area" sort={sort} dir={dir} onSort={onSort} />
+              {/* Un ticket puede tener varios responsables: no hay un valor por el
+                  que ordenar sin inventarse cuál de ellos manda. */}
+              <Th label="Responsables" />
+              <Th label="Creado" column="created" sort={sort} dir={dir} onSort={onSort} />
+              <Th label="SLA" column="sla" sort={sort} dir={dir} onSort={onSort} />
+              <Th label="Prioridad" column="priority" sort={sort} dir={dir} onSort={onSort} />
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </Plate>
+          </thead>
+          <tbody>
+            {tickets.map((ticket) => (
+              <tr
+                key={ticket.id}
+                // Toda la fila abre el ticket; el enlace del título sigue para el teclado.
+                {...rowLink(`/tickets/${formatTicketNumber(ticket.number)}`)}
+                className={`cursor-pointer border-b border-[var(--content-border)] last:border-0 hover:bg-[var(--content-bg)] ${
+                  selected.includes(ticket.id) ? "bg-accent/5" : ""
+                }`}
+              >
+                {selectable && (
+                  <td className="px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(ticket.id)}
+                      onChange={(event) => toggle(ticket.id, event.target.checked)}
+                      aria-label={`Seleccionar ${formatTicketNumber(ticket.number)}`}
+                      className="h-4 w-4 accent-accent"
+                    />
+                  </td>
+                )}
+                <td className="whitespace-nowrap px-3 py-2.5 font-display tabular text-[var(--content-ink)]">
+                  {formatTicketNumber(ticket.number)}
+                </td>
+                <td className="px-3 py-2.5">
+                  <StatusBadge status={ticket.status} />
+                </td>
+                <td className="max-w-[220px] px-3 py-2.5 text-[var(--content-ink)]">
+                  <TicketLink ticket={ticket} />
+                  {ticket.incidentLabel && (
+                    <span
+                      title={`Incidente: ${ticket.incidentLabel}`}
+                      className="mt-0.5 flex items-center gap-1 text-xs font-medium text-amber"
+                    >
+                      <AlertIcon className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{ticket.incidentLabel}</span>
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 text-[var(--content-ink-dim)]">
+                  {ticket.requester.name}
+                </td>
+                <td className="px-3 py-2.5">
+                  {/* En "Mi área" todas las filas son de la misma área: el chip repetido solo
+                      hacía saltar de línea la categoría. Basta con la categoría. */}
+                  {!sameArea && <AreaTag area={ticket.area} />}
+                  {ticket.categoryName && (
+                    <span className={`${sameArea ? "" : "ml-1.5 "}text-xs text-[var(--content-ink-dim)]`}>
+                      {ticket.categoryName}
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2.5">
+                  {ticket.assignees.length ? (
+                    <AvatarStack users={ticket.assignees} />
+                  ) : (
+                    <span className="text-xs text-[var(--content-ink-dim)]">Sin asignar</span>
+                  )}
+                </td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-[var(--content-ink-dim)]">
+                  {formatWhen(ticket.createdAt)}
+                </td>
+                <td className="px-3 py-2.5">
+                  {/* El margen, no el adjetivo: entre veinte filas lo que se
+                      compara es cuánto falta, y el detalle se abre encima. */}
+                  <SlaTimeline sla={ticket} status={ticket.status} />
+                </td>
+                <td className="px-3 py-2.5">
+                  <PriorityBadge priority={ticket.priority} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Plate>
+    </>
   );
 }
 
 function GroupedView({ tickets }: { tickets: TicketListItem[] }) {
   const groups = useMemo(() => {
     const map = new Map<TicketStatus, TicketListItem[]>();
+
     for (const ticket of tickets) {
       map.set(ticket.status, [...(map.get(ticket.status) ?? []), ticket]);
     }
+
     return [...map.entries()];
   }, [tickets]);
+
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   return (
@@ -1042,14 +1232,15 @@ function KanbanCard({ ticket }: { ticket: TicketListItem }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: ticket.id,
   });
+
   const style = transform
     ? { transform: `translate(${transform.x}px, ${transform.y}px)` }
     : undefined;
+
   const number = formatTicketNumber(ticket.number);
   const titleId = `kanban-${ticket.id}`;
-  // Con el ratón se arrastra la tarjeta entera; con teclado, desde el número. Si
-  // la tarjeta fuera el botón, el enlace al ticket quedaría dentro de otro
-  // control y un lector de pantalla no podría llegar a él.
+  // Con ratón se arrastra la tarjeta y con teclado el número: si la tarjeta fuera el botón,
+  // el enlace quedaría dentro de otro control y un lector de pantalla no llegaría a él.
   const { onKeyDown, ...pointerListeners } = listeners ?? {};
 
   return (
@@ -1066,7 +1257,7 @@ function KanbanCard({ ticket }: { ticket: TicketListItem }) {
         <button
           type="button"
           {...attributes}
-          onKeyDown={onKeyDown as KeyboardEventHandler<HTMLButtonElement> | undefined}
+          onKeyDown={(event) => onKeyDown?.(event)}
           aria-label={`Mover ${number}`}
           className="rounded font-display text-xs tabular text-[var(--content-ink-dim)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-contrast)]"
         >
@@ -1083,7 +1274,7 @@ function KanbanCard({ ticket }: { ticket: TicketListItem }) {
         {ticket.title}
       </Link>
       {ticket.incidentLabel && (
-        <p className="mt-1 flex items-center gap-1 text-[10px] font-medium text-amber">
+        <p className="mt-1 flex items-center gap-1 text-xs font-medium text-amber">
           <AlertIcon className="h-3 w-3 shrink-0" />
           <span className="truncate">{ticket.incidentLabel}</span>
         </p>
@@ -1103,11 +1294,12 @@ function KanbanCard({ ticket }: { ticket: TicketListItem }) {
 
 function KanbanColumn({ status, tickets }: { status: TicketStatus; tickets: TicketListItem[] }) {
   const { setNodeRef, isOver } = useDroppable({ id: status });
+
   return (
     <section
       ref={setNodeRef}
       aria-label={TICKET_STATUS_LABEL[status]}
-      className={`flex w-72 shrink-0 flex-col gap-2 rounded-2xl border p-2.5 transition-colors ${
+      className={`flex w-72 shrink-0 snap-start flex-col gap-2 rounded-2xl border p-2.5 transition-colors ${
         isOver ? "border-accent bg-accent/5" : "border-[var(--content-border)] bg-[var(--content-bg)]"
       }`}
     >
@@ -1119,7 +1311,7 @@ function KanbanColumn({ status, tickets }: { status: TicketStatus; tickets: Tick
           {tickets.length}
         </span>
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="stagger flex flex-col gap-2">
         {tickets.map((ticket) => (
           <KanbanCard key={ticket.id} ticket={ticket} />
         ))}
@@ -1141,42 +1333,46 @@ function KanbanView({
   onTake: (ticket: TicketListItem) => Promise<void>;
   onAssign: (ticket: TicketListItem, assigneeIds: string[]) => Promise<void>;
 }) {
+  const kanbanFade = useOverflowFade<HTMLDivElement>();
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: kanbanKeyboardCoordinates }),
   );
+
   const [pendingResolve, setPendingResolve] = useState<TicketListItem | null>(null);
   const [pendingAssign, setPendingAssign] = useState<TicketListItem | null>(null);
   const [note, setNote] = useState("");
 
   function handleDragEnd(event: DragEndEvent) {
-    const target = event.over?.id as TicketStatus | undefined;
+    const target = oneOf(TICKET_STATUSES, event.over?.id);
+
     if (!target) return;
     const ticket = tickets.find((item) => item.id === event.active.id);
+
     if (!ticket || ticket.status === target) return;
 
     // Resolver exige contar cómo se resolvió; el servidor rechaza el cambio sin
     // nota, así que se pide antes de enviarlo.
     if (target === "resolved") {
       setPendingResolve(ticket);
+
       return;
     }
 
     /*
-     * Soltar en «Asignado» un ticket que no tiene responsables es el gesto de
-     * repartir trabajo, no el de renombrar una columna: lo normal es que quien
-     * arrastra se lo quede. El supervisor y el administrador reparten el de
-     * otros, así que a ellos se les pregunta a quién (spec §7.4).
-     *
-     * Con responsables ya puestos, mover a «Asignado» es solo un cambio de
-     * estado y se envía tal cual.
+     * Soltar en «Asignado» sin responsables es repartir: se lo queda quien arrastra, salvo supervisor
+     * y administrador, a quienes se pregunta a quién (spec §7.4). Con responsables, solo cambia el estado.
      */
     if (target === "assigned" && ticket.assignees.length === 0) {
       if (me && isSupervisorOf(me, ticket.area.id)) {
         setPendingAssign(ticket);
+
         return;
       }
+
       void onTake(ticket);
+
       return;
     }
 
@@ -1193,7 +1389,7 @@ function KanbanView({
           screenReaderInstructions: { draggable: KANBAN_INSTRUCTIONS },
         }}
       >
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <div ref={kanbanFade.ref} className={`relative flex snap-x gap-3 overflow-x-auto pb-2 ${kanbanFade.fadeClass}`}>
           {KANBAN_STATUSES.map((status) => (
             <KanbanColumn
               key={status}
@@ -1238,7 +1434,7 @@ function KanbanView({
           onChange={(event) => setNote(event.target.value)}
           rows={3}
           placeholder="¿Cómo se resolvió el problema?"
-          className="w-full rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] p-2.5 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+          className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] p-2.5 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
         />
       </Modal>
 
@@ -1249,6 +1445,7 @@ function KanbanView({
         onConfirm={async (assigneeIds) => {
           const ticket = pendingAssign;
           setPendingAssign(null);
+
           if (ticket) await onAssign(ticket, assigneeIds);
         }}
       />
@@ -1257,39 +1454,42 @@ function KanbanView({
 }
 
 /**
- * A quién le tocan los tickets que el supervisor acaba de arrastrar o marcar. Es
- * el mismo reparto del detalle, en pequeño: lo que hace falta ver aquí es quién
- * está disponible y cuánto lleva encima, no el expediente entero de cada persona.
- *
- * Trabaja sobre una lista porque desde la tabla se reparten varios de golpe;
- * arrastrar una tarjeta es el caso de uno solo. Todos han de ser de la misma
- * área —es de donde sale la gente que puede atenderlos—, y quien llama se
- * encarga de que así sea.
+ * Reparto de los tickets arrastrados o marcados: quién está disponible y cuánto lleva.
+ * Todos deben ser de la misma área, y quien llama se encarga de que así sea.
  */
 function AssignTicketsModal({
   tickets,
   me,
   onClose,
   onConfirm,
+  onAutoAssign,
 }: {
   tickets: TicketListItem[];
   me: MeResponse | null;
   onClose: () => void;
   onConfirm: (assigneeIds: string[], mode: AssignMode) => Promise<void>;
+  /** Sin él no se ofrece el reparto automático (el tablero asigna de uno en uno). */
+  onAutoAssign?: (plan: AutoAssignment[]) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [mode, setMode] = useState<AssignMode>("add");
+  const [order, setOrder] = useState<MemberOrder>("load");
+  // El reparto propuesto, ticket → persona. Mientras exista, el modal es la vista previa.
+  const [preview, setPreview] = useState<Record<string, string> | null>(null);
   const areaId = tickets[0]?.area.id ?? "";
   const taken = tickets.filter((ticket) => ticket.assignees.length > 0);
+  const unassigned = tickets.filter((ticket) => ticket.assignees.length === 0);
 
   // Cada tanda empieza con la selección en blanco; es el patrón de React para
   // ajustar estado cuando cambia una prop, sin efecto de por medio.
   const key = tickets.map((ticket) => ticket.id).join(",");
   const [shownKey, setShownKey] = useState(key);
+
   if (key !== shownKey) {
     setShownKey(key);
     setSelected([]);
     setMode("add");
+    setPreview(null);
   }
 
   const { data: members = [] } = useQuery({
@@ -1299,10 +1499,43 @@ function AssignTicketsModal({
   });
 
   const peak = Math.max(1, ...members.map((member) => member.load));
+  const ordered = sortMembers(members, order);
+  const available = members.filter((member) => member.availability.state === "available");
+
+  // Plan SaaS F2: el reparto automático es del plan Profesional en adelante.
+  const autoAssignInPlan = useHasFeature("autoAssign");
+
+  const canAutoAssign =
+    autoAssignInPlan && onAutoAssign !== undefined && tickets.length > 1 && unassigned.length > 0 && available.length > 0;
+
   const what =
     tickets.length === 1
       ? formatTicketNumber(tickets[0]!.number)
       : `${tickets.length} tickets`;
+
+  function proposeAutoAssignment() {
+    const plan = planAutoAssignment(unassigned, members);
+    setPreview(Object.fromEntries(plan.assignments.map((row) => [row.ticketId, row.assigneeId])));
+  }
+
+  if (preview) {
+    return (
+      <AutoAssignPreview
+        tickets={unassigned}
+        skipped={taken.length}
+        members={members}
+        plan={preview}
+        onChange={(ticketId, assigneeId) => setPreview({ ...preview, [ticketId]: assigneeId })}
+        onBack={() => setPreview(null)}
+        onClose={onClose}
+        onConfirm={() =>
+          void onAutoAssign?.(
+            Object.entries(preview).map(([ticketId, assigneeId]) => ({ ticketId, assigneeId })),
+          )
+        }
+      />
+    );
+  }
 
   return (
     <Modal
@@ -1318,7 +1551,10 @@ function AssignTicketsModal({
             Cancelar
           </button>
           {/* El atajo de siempre: el supervisor también se asigna tickets. */}
-          {me && members.some((member) => member.id === me.id) && (
+          {me &&
+            members.some(
+              (member) => member.id === me.id && member.availability.state === "available",
+            ) && (
             <button
               onClick={() => void onConfirm([me.id], mode)}
               className="rounded-lg border border-[var(--content-border)] px-3 py-2 text-sm font-medium text-[var(--content-ink)] hover:bg-[var(--content-bg)]"
@@ -1341,12 +1577,8 @@ function AssignTicketsModal({
           ? `¿Quién atiende este ticket en ${tickets[0]!.area.name}?`
           : `¿Quién atiende estos ${tickets.length} tickets en ${tickets[0]?.area.name ?? ""}?`}
       </p>
-      {/*
-        Guardar responsables sustituye la lista entera, así que sobre tickets que
-        ya tienen a alguien hay que decidir antes qué pasa con ellos. Se pregunta
-        solo cuando el caso existe, y arranca en "sumar": repartir una tanda no
-        suele querer decir «echad a quien ya estaba».
-      */}
+      {/* Guardar responsables sustituye la lista: con tickets ya asignados se pregunta qué hacer,
+          y arranca en "sumar". */}
       {taken.length > 0 && (
         <div className="mb-3 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] p-2.5">
           <p className="mb-2 text-xs text-[var(--content-ink-dim)]">
@@ -1378,15 +1610,38 @@ function AssignTicketsModal({
           </div>
         </div>
       )}
+      {canAutoAssign && (
+        <button
+          type="button"
+          onClick={proposeAutoAssignment}
+          className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-accent/60 px-3 py-2 text-sm font-medium text-accent-ink hover:bg-accent/10"
+        >
+          <SparkleIcon className="h-3.5 w-3.5" />
+          Repartir automáticamente{" "}
+          {unassigned.length === 1 ? "el ticket sin responsable" : `los ${unassigned.length} sin responsable`}
+        </button>
+      )}
+      {members.length > 1 && (
+        <div className="mb-2 flex justify-end">
+          <MemberOrderToggle value={order} onChange={setOrder} />
+        </div>
+      )}
       <ul className="space-y-1">
-        {members.map((member) => {
+        {ordered.map((member) => {
           const away = member.availability.state === "away";
+
           return (
             <li key={member.id}>
-              <label className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-[var(--content-bg)]">
+              <label
+                className={`flex items-center gap-3 rounded-lg px-2 py-2 ${
+                  away ? "cursor-not-allowed opacity-60" : "hover:bg-[var(--content-bg)]"
+                }`}
+              >
+                {/* Quien está ausente no recibe tickets: la API también lo rechaza. */}
                 <input
                   type="checkbox"
-                  checked={selected.includes(member.id)}
+                  disabled={away}
+                  checked={!away && selected.includes(member.id)}
                   onChange={(event) =>
                     setSelected((current) =>
                       event.target.checked
@@ -1394,37 +1649,39 @@ function AssignTicketsModal({
                         : current.filter((id) => id !== member.id),
                     )
                   }
-                  className="h-4 w-4 accent-accent"
+                  className="h-4 w-4 accent-accent disabled:cursor-not-allowed"
                 />
                 <Avatar name={member.name} src={member.avatarUrl} available={!away} size="sm" />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5 text-sm text-[var(--content-ink)]">
                     {member.name}
+                    {/* Explica la barra: dos urgentes pesan más que cinco bajos. */}
+                    {!away && member.urgentOrHigh > 0 && (
+                      <span
+                        className="rounded-full bg-red/10 px-1.5 py-px text-xs font-medium text-red"
+                        title="Tickets abiertos de prioridad urgente o alta"
+                      >
+                        {member.urgentOrHigh} urg./alta
+                      </span>
+                    )}
                     {member.suggested && (
                       <span
-                        className="flex items-center gap-0.5 text-[10px] font-medium text-amber"
+                        className="flex items-center gap-0.5 text-xs font-medium text-amber"
                         title="Disponible y con menos carga"
                       >
                         <StarIcon /> Sugerido
                       </span>
                     )}
                   </span>
-                  <span className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-[var(--content-border)]">
-                    <span
-                      className={`block h-full rounded-full ${
-                        member.load / peak > 0.75
-                          ? "bg-red"
-                          : member.load / peak > 0.4
-                            ? "bg-amber"
-                            : "bg-green"
-                      }`}
-                      style={{ width: `${Math.round((member.load / peak) * 100)}%` }}
-                    />
+                  <LoadBar load={member.load} peak={peak} away={away} />
+                </span>
+                {away ? (
+                  <AwayTag awayUntil={member.availability.awayUntil} />
+                ) : (
+                  <span className="shrink-0 text-right text-xs text-[var(--content-ink-dim)]">
+                    {member.openTickets} abiertos
                   </span>
-                </span>
-                <span className="shrink-0 text-right text-xs text-[var(--content-ink-dim)]">
-                  {away ? "Ausente" : `${member.openTickets} abiertos`}
-                </span>
+                )}
               </label>
             </li>
           );
@@ -1434,6 +1691,113 @@ function AssignTicketsModal({
             No hay nadie activo en esta área.
           </p>
         )}
+      </ul>
+    </Modal>
+  );
+}
+
+/** Nada se guarda hasta confirmar. Los tickets que ya tenían responsables no entran. */
+function AutoAssignPreview({
+  tickets,
+  skipped,
+  members,
+  plan,
+  onChange,
+  onBack,
+  onClose,
+  onConfirm,
+}: {
+  tickets: TicketListItem[];
+  skipped: number;
+  members: AreaWorkloadMember[];
+  plan: Record<string, string>;
+  onChange: (ticketId: string, assigneeId: string) => void;
+  onBack: () => void;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const available = members.filter((member) => member.availability.state === "available");
+
+  const received = (memberId: string) =>
+    tickets.filter((ticket) => plan[ticket.id] === memberId).length;
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Reparto automático"
+      wide
+      footer={
+        <>
+          <button
+            onClick={onBack}
+            className="rounded-lg px-3 py-2 text-sm text-[var(--content-ink-dim)] hover:bg-[var(--content-bg)]"
+          >
+            Volver
+          </button>
+          <button
+            onClick={onConfirm}
+            className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white"
+          >
+            Confirmar reparto
+          </button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-[var(--content-ink-dim)]">
+        Cada ticket va a quien tiene menos carga en ese momento; los urgentes se reparten
+        primero. Las personas ausentes no reciben ninguno.
+        {skipped > 0 &&
+          ` ${skipped === 1 ? "1 ticket ya tiene" : `${skipped} tickets ya tienen`} responsables y no se toca.`}
+      </p>
+
+      <ul className="mb-4 grid gap-1.5 sm:grid-cols-2">
+        {sortMembers(available, "load").map((member) => {
+          const count = received(member.id);
+
+          return (
+            <li
+              key={member.id}
+              className="flex items-center gap-2 rounded-lg bg-[var(--content-bg)] px-2.5 py-2 text-sm"
+            >
+              <Avatar name={member.name} src={member.avatarUrl} size="sm" />
+              <span className="min-w-0 flex-1 truncate text-[var(--content-ink)]">{member.name}</span>
+              <span className="shrink-0 text-xs text-[var(--content-ink-dim)] tabular">
+                {member.openTickets} →{" "}
+                <span className={count > 0 ? "font-semibold text-[var(--content-ink)]" : ""}>
+                  {member.openTickets + count}
+                </span>
+                {count > 0 && <span className="text-green"> (+{count})</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+
+      <ul className="divide-y divide-[var(--content-border)]">
+        {tickets.map((ticket) => (
+          <li key={ticket.id} className="flex flex-wrap items-center gap-2 py-2">
+            <span className="font-display text-xs text-[var(--content-ink-dim)] tabular">
+              {formatTicketNumber(ticket.number)}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm text-[var(--content-ink)]">
+              {ticket.title}
+            </span>
+            <PriorityBadge priority={ticket.priority} />
+            <select
+              aria-label={`Responsable de ${formatTicketNumber(ticket.number)}`}
+              value={plan[ticket.id] ?? ""}
+              onChange={(event) => onChange(ticket.id, event.target.value)}
+              className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
+            >
+              {available.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
+            </select>
+          </li>
+        ))}
       </ul>
     </Modal>
   );

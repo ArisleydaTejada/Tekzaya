@@ -13,10 +13,15 @@ import {
   type ReportTicketFilters,
   type ReportTicketRow,
   type ReportTicketSort,
+  REPORT_TICKET_SORTS,
+  COMPARATORS,
+  CSAT_RATINGS,
+  MERGED_KINDS,
 } from "@tekzaya/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import type { QueryParams, QueryValue } from "../../api/client";
 import { listReportTickets, reportKeys, reportTicketsCsvUrl, type ReportScopeRequest } from "../../api/reports";
 import { AvatarStack } from "../../components/Avatar";
 import { PriorityBadge, StatusBadge, AreaTag } from "../../components/badges";
@@ -24,18 +29,15 @@ import { SlaTimeline } from "../../components/SlaTimeline";
 import { Plate } from "../../components/Plate";
 import { DownloadIcon, FilterIcon, SearchIcon, StarIcon, XIcon } from "../../components/icons";
 import { formatWhen } from "../../lib/format";
+import { allOf, oneOf } from "../../lib/oneOf";
+import { z } from "zod";
 
 /** La selección de columnas se recuerda entre visitas (spec §7.8.9). */
 const COLUMNS_KEY = "tekzaya.reportes.columnas";
 
 type Filters = Partial<ReportTicketFilters>;
 
-/**
- * La lista del §7.8.9: todos los tickets del período y el alcance, **en todos los
- * estados** —también Cerrado, Cancelado y Fusionado, que la lista de trabajo oculta—
- * con filtros avanzados, columnas a elegir y exportación. Comparte alcance y período
- * con las gráficas, así que ambos cuentan siempre lo mismo.
- */
+/** Lista del §7.8.9: los tickets del período en todos los estados, con el alcance de las gráficas. */
 export function TicketsOfPeriod({
   scope,
   filters,
@@ -65,11 +67,10 @@ export function TicketsOfPeriod({
     [scope, filters, page, limit, sort, dir, columns],
   );
 
-  // Cambiar un filtro vuelve a la primera página: la tercera página de otro filtro no
-  // existe, y quedarse ahí es la forma más rápida de creer que no hay resultados. Se
-  // ajusta durante el render y no en un efecto, para no pedir dos veces la misma lista.
+  // Cambiar un filtro vuelve a la primera página; se ajusta en el render para no pedir la lista dos veces.
   const signature = JSON.stringify([clean(filters), scope, limit]);
   const [lastSignature, setLastSignature] = useState(signature);
+
   if (signature !== lastSignature) {
     setLastSignature(signature);
     setPage(1);
@@ -94,20 +95,21 @@ export function TicketsOfPeriod({
   return (
     <section id="tickets-del-periodo" className="mt-8">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-sm font-semibold uppercase tracking-wide text-[var(--content-ink)]">
+        <h2 className="font-display text-sm font-semibold text-[var(--content-ink)]">
           Tickets del período
         </h2>
         <div className="no-print flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2.5 py-1.5 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
             <SearchIcon className="h-3.5 w-3.5 text-[var(--content-ink-dim)]" />
             <input
               value={filters.q ?? ""}
               onChange={(event) => onFiltersChange({ ...filters, q: event.target.value || undefined })}
               placeholder="Título o descripción"
+              aria-label="Buscar por título o descripción"
               className="w-40 bg-transparent text-xs text-[var(--content-ink)] outline-none"
             />
           </div>
-          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2.5 py-1.5 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
             <span className="text-xs text-[var(--content-ink-dim)]">N.º</span>
             <input
               value={filters.numbers ?? ""}
@@ -115,6 +117,7 @@ export function TicketsOfPeriod({
                 onFiltersChange({ ...filters, numbers: event.target.value || undefined })
               }
               placeholder="TK-000123, 45"
+              aria-label="Filtrar por número de ticket"
               className="w-28 bg-transparent text-xs text-[var(--content-ink)] outline-none"
             />
           </div>
@@ -145,7 +148,7 @@ export function TicketsOfPeriod({
             <button
               key={chip.key}
               onClick={() => onFiltersChange({ ...filters, [chip.key]: undefined })}
-              className="flex items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-surface)] px-2 py-0.5 text-[11px] text-[var(--content-ink)]"
+              className="flex items-center gap-1 rounded-full border border-[var(--content-border)] bg-[var(--content-surface)] px-2 py-0.5 text-xs text-[var(--content-ink)]"
             >
               {chip.label}
               <XIcon className="h-3 w-3" />
@@ -153,7 +156,7 @@ export function TicketsOfPeriod({
           ))}
           <button
             onClick={() => onFiltersChange({})}
-            className="text-[11px] font-medium text-accent-ink hover:underline"
+            className="text-xs font-medium text-accent-ink hover:underline"
           >
             Limpiar filtros
           </button>
@@ -164,25 +167,29 @@ export function TicketsOfPeriod({
         <FilterPanel filters={filters} onChange={onFiltersChange} onClose={() => setPanelOpen(false)} />
       )}
 
-      <Plate className="print-full overflow-x-auto">
+      <Plate className="relative print-full overflow-x-auto">
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b border-[var(--content-border)] text-left text-xs text-[var(--content-ink-dim)]">
-              {columns.map((column) => (
-                <th key={column} className="whitespace-nowrap px-3 py-2.5 font-medium">
-                  {SORTABLE.has(column) ? (
-                    <button
-                      onClick={() => toggleSort(column as ReportTicketSort)}
-                      className="flex items-center gap-1 hover:text-[var(--content-ink)]"
-                    >
-                      {REPORT_COLUMN_LABEL[column]}
-                      {sort === column && <span aria-hidden="true">{dir === "asc" ? "↑" : "↓"}</span>}
-                    </button>
-                  ) : (
-                    REPORT_COLUMN_LABEL[column]
-                  )}
-                </th>
-              ))}
+              {columns.map((column) => {
+                const sortKey = oneOf(REPORT_TICKET_SORTS, column);
+
+                return (
+                  <th key={column} className="whitespace-nowrap px-3 py-2.5 font-medium">
+                    {sortKey ? (
+                      <button
+                        onClick={() => toggleSort(sortKey)}
+                        className="flex items-center gap-1 hover:text-[var(--content-ink)]"
+                      >
+                        {REPORT_COLUMN_LABEL[column]}
+                        {sort === column && <span aria-hidden="true">{dir === "asc" ? "↑" : "↓"}</span>}
+                      </button>
+                    ) : (
+                      REPORT_COLUMN_LABEL[column]
+                    )}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
@@ -237,7 +244,7 @@ export function TicketsOfPeriod({
               <>
                 {" · "}
                 {Object.entries(list.data.byStatus)
-                  .map(([status, count]) => `${TICKET_STATUS_LABEL[status as keyof typeof TICKET_STATUS_LABEL]}: ${count}`)
+                  .map(([status, count]) => `${statusName(status)}: ${count}`)
                   .join(" · ")}
               </>
             )}
@@ -248,7 +255,7 @@ export function TicketsOfPeriod({
               aria-label="Filas por página"
               value={limit}
               onChange={(event) => setLimit(Number(event.target.value))}
-              className="rounded-lg border border-[var(--content-border)] bg-[var(--content-surface)] px-2 py-1 text-xs text-[var(--content-ink)]"
+              className="rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2 py-1 text-xs text-[var(--content-ink)]"
             >
               {[25, 50, 100].map((value) => (
                 <option key={value} value={value}>
@@ -281,24 +288,9 @@ export function TicketsOfPeriod({
 }
 
 /**
- * Columnas con cabecera pulsable. Las que faltan — solicitante, creado por,
- * área, categoría, encargados, SLA y fusionado con — no son campos del ticket:
- * son nombres de otras colecciones o valores derivados, y ordenar por ellos
- * obligaría a cruzar tablas sobre todo el histórico. Para esas están los filtros.
+ * Las columnas sin orden son nombres de otras colecciones o valores derivados: ordenarlas
+ * exigiría cruzar tablas sobre todo el histórico. Para esas están los filtros.
  */
-const SORTABLE = new Set<string>([
-  "number",
-  "title",
-  "priority",
-  "status",
-  "createdAt",
-  "firstResponse",
-  "resolvedAt",
-  "resolutionTime",
-  "csat",
-  "reopened",
-]);
-
 function Cell({ row, column }: { row: ReportTicketRow; column: ReportColumn }) {
   switch (column) {
     case "number":
@@ -308,12 +300,12 @@ function Cell({ row, column }: { row: ReportTicketRow; column: ReportColumn }) {
         <Link
           to={`/tickets/${row.number}`}
           target="_blank"
-          className="font-display tabular text-[var(--content-ink)] hover:underline"
+          className="whitespace-nowrap font-display tabular text-[var(--content-ink)] hover:underline"
         >
           {formatTicketNumber(row.number)}
         </Link>
       ) : (
-        <span className="font-display tabular text-[var(--content-ink-dim)]" title="Sin acceso a la conversación">
+        <span className="whitespace-nowrap font-display tabular text-[var(--content-ink-dim)]" title="Sin acceso a la conversación">
           {formatTicketNumber(row.number)}
         </span>
       );
@@ -384,10 +376,11 @@ const Dash = () => <span className="text-[var(--content-ink-dim)]">—</span>;
 
 function Hours({ value }: { value: number | null }) {
   if (value === null) return <Dash />;
+
   return <span className="tabular text-[var(--content-ink-dim)]">{value.toFixed(1)} h</span>;
 }
 
-// ── Panel de filtros avanzados ────────────────────────────────
+// Panel de filtros avanzados
 
 function FilterPanel({
   filters,
@@ -408,7 +401,7 @@ function FilterPanel({
             options={TICKET_STATUSES.map((value) => ({ value, label: TICKET_STATUS_LABEL[value] }))}
             selected={filters.statuses ?? []}
             onChange={(values) =>
-              set({ statuses: values.length ? (values as ReportTicketFilters["statuses"]) : undefined })
+              set({ statuses: values.length ? allOf(TICKET_STATUSES, values) : undefined })
             }
           />
         </Group>
@@ -417,7 +410,7 @@ function FilterPanel({
             options={PRIORITIES.map((value) => ({ value, label: PRIORITY_LABEL[value] }))}
             selected={filters.priorities ?? []}
             onChange={(values) =>
-              set({ priorities: values.length ? (values as ReportTicketFilters["priorities"]) : undefined })
+              set({ priorities: values.length ? allOf(PRIORITIES, values) : undefined })
             }
           />
         </Group>
@@ -426,7 +419,7 @@ function FilterPanel({
             options={SLA_STATES.map((value) => ({ value, label: SLA_STATE_LABEL[value] }))}
             selected={filters.slaStates ?? []}
             onChange={(values) =>
-              set({ slaStates: values.length ? (values as ReportTicketFilters["slaStates"]) : undefined })
+              set({ slaStates: values.length ? allOf(SLA_STATES, values) : undefined })
             }
           />
         </Group>
@@ -439,7 +432,7 @@ function FilterPanel({
             selected={filters.csatRatings ?? []}
             onChange={(values) =>
               set({
-                csatRatings: values.length ? (values as ReportTicketFilters["csatRatings"]) : undefined,
+                csatRatings: values.length ? allOf(CSAT_RATINGS, values) : undefined,
               })
             }
           />
@@ -484,7 +477,7 @@ function FilterPanel({
             onChange={(event) =>
               set({ ageDaysMin: event.target.value ? Number(event.target.value) : undefined })
             }
-            className="w-24 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
+            className="w-24 rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
           />
         </Group>
       </div>
@@ -534,9 +527,9 @@ function FilterPanel({
             aria-label="Filtrar por fusión"
             value={filters.merged ?? ""}
             onChange={(event) =>
-              set({ merged: (event.target.value || undefined) as ReportTicketFilters["merged"] })
+              set({ merged: oneOf(MERGED_KINDS, event.target.value) })
             }
-            className="rounded-full border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-0.5 text-[11px] text-[var(--content-ink)]"
+            className="rounded-full border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-0.5 text-xs text-[var(--content-ink)]"
           >
             <option value="">Fusión: cualquiera</option>
             <option value="duplicate">Es un duplicado</option>
@@ -571,7 +564,7 @@ function Group({
 }) {
   return (
     <div>
-      <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--content-ink-dim)]">
+      <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--content-ink-dim)]">
         {label}
         {hint && <span className="ml-1 font-normal normal-case tracking-normal">({hint})</span>}
       </p>
@@ -593,13 +586,14 @@ function Multi({
     <div className="flex flex-wrap gap-1">
       {options.map((option) => {
         const on = selected.includes(option.value);
+
         return (
           <button
             key={option.value}
             onClick={() =>
               onChange(on ? selected.filter((item) => item !== option.value) : [...selected, option.value])
             }
-            className={`rounded-full border px-2 py-0.5 text-[11px] ${
+            className={`rounded-full border px-2 py-0.5 text-xs ${
               on
                 ? "border-accent bg-accent/10 text-accent-ink"
                 : "border-[var(--content-border)] text-[var(--content-ink-dim)]"
@@ -619,7 +613,7 @@ function DateInput({ value, onChange }: { value?: string; onChange: (value?: str
       type="date"
       value={value ?? ""}
       onChange={(event) => onChange(event.target.value || undefined)}
-      className="rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
+      className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
     />
   );
 }
@@ -641,9 +635,9 @@ function Comparison({
         aria-label={`${label}: más o menos de`}
         value={op ?? ""}
         onChange={(event) =>
-          onChange((event.target.value || undefined) as "gt" | "lt" | undefined, value)
+          onChange(oneOf(COMPARATORS, event.target.value), value)
         }
-        className="rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
+        className="rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
       >
         <option value="">—</option>
         <option value="gt">más de</option>
@@ -655,7 +649,7 @@ function Comparison({
         aria-label={`${label}: horas laborales`}
         value={value ?? ""}
         onChange={(event) => onChange(op, event.target.value ? Number(event.target.value) : undefined)}
-        className="w-20 rounded-lg border border-[var(--content-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
+        className="w-20 rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-2 py-1 text-xs text-[var(--content-ink)]"
       />
     </div>
   );
@@ -673,7 +667,7 @@ function Flag({
   return (
     <button
       onClick={() => onToggle(on ? undefined : true)}
-      className={`rounded-full border px-2 py-0.5 text-[11px] ${
+      className={`rounded-full border px-2 py-0.5 text-xs ${
         on
           ? "border-accent bg-accent/10 text-accent-ink"
           : "border-[var(--content-border)] text-[var(--content-ink-dim)]"
@@ -692,6 +686,7 @@ function ColumnPicker({
   onChange: (columns: ReportColumn[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+
   return (
     <div className="relative">
       <button
@@ -733,16 +728,25 @@ function ColumnPicker({
   );
 }
 
-// ── Utilidades ────────────────────────────────────────────────
+function statusName(status: string): string {
+  const known = oneOf(TICKET_STATUSES, status);
+
+  return known ? TICKET_STATUS_LABEL[known] : status;
+}
+
+/** Lo guardado en el navegador: si no es una lista de textos, se ignora. */
+const storedColumns = z.array(z.string()).catch([]);
 
 function readColumns(): ReportColumn[] {
   try {
     const stored = localStorage.getItem(COLUMNS_KEY);
+
     if (!stored) return DEFAULT_REPORT_COLUMNS;
-    const parsed = JSON.parse(stored) as string[];
+    const parsed = storedColumns.parse(JSON.parse(stored));
     // Se reordena según el catálogo: una selección guardada antes de cambiar el
     // orden de las columnas adopta el nuevo en vez de quedarse con el viejo.
     const valid = REPORT_COLUMNS.filter((item) => parsed.includes(item));
+
     return valid.length ? valid : DEFAULT_REPORT_COLUMNS;
   } catch {
     return DEFAULT_REPORT_COLUMNS;
@@ -750,62 +754,67 @@ function readColumns(): ReportColumn[] {
 }
 
 /** Fuera lo vacío: un filtro sin valor no debe viajar en la URL ni en la clave de caché. */
-function clean(filters: Filters): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
+function clean(filters: Filters): QueryParams {
+  const result: Record<string, QueryValue> = {};
+
   for (const [key, value] of Object.entries(filters)) {
     if (value === undefined || value === "" || (Array.isArray(value) && !value.length)) continue;
     result[key] = Array.isArray(value) ? value.join(",") : value;
   }
+
   return result;
 }
 
-const CHIP_LABEL: Record<string, string> = {
-  q: "Texto",
-  numbers: "Número",
-  statuses: "Estado",
-  priorities: "Prioridad",
-  slaStates: "SLA",
-  csatRatings: "CSAT",
-  createdFrom: "Creado desde",
-  createdTo: "Creado hasta",
-  resolvedFrom: "Resuelto desde",
-  resolvedTo: "Resuelto hasta",
-  responseHours: "1.ª respuesta",
-  resolutionHours: "T. resolución",
-  ageDaysMin: "Antigüedad",
-  mine: "Solo los míos",
-  unassigned: "Sin asignar",
-  hasAttachments: "Con adjuntos",
-  onBehalf: "En nombre de otro",
-  multiAssignee: "Varios responsables",
-  transferred: "Transferido",
-  reopened: "Reabierto",
-  incident: "Incidente",
-  responseBreached: "SLA de respuesta incumplido",
-  aiPending: "Clasificación pendiente",
-  priorityCorrected: "Prioridad corregida",
-  merged: "Fusión",
-  // Filtros por identificador: los pone sobre todo el clic en una gráfica (spec §7.8.2).
-  // Llevan etiqueta pero no valor, porque un `ObjectId` en una chip no dice nada; lo que
-  // importa es que se vea que están puestos y que se puedan quitar de uno en uno.
-  assigneeIds: "Encargado",
-  requesterId: "Solicitante",
-  createdById: "Creado por",
-  areaIds: "Área",
-  categoryIds: "Categoría",
-};
+const CHIP_LABEL = new Map([
+  ["q", "Texto"],
+  ["numbers", "Número"],
+  ["statuses", "Estado"],
+  ["priorities", "Prioridad"],
+  ["slaStates", "SLA"],
+  ["csatRatings", "CSAT"],
+  ["createdFrom", "Creado desde"],
+  ["createdTo", "Creado hasta"],
+  ["resolvedFrom", "Resuelto desde"],
+  ["resolvedTo", "Resuelto hasta"],
+  ["responseHours", "1.ª respuesta"],
+  ["resolutionHours", "T. resolución"],
+  ["ageDaysMin", "Antigüedad"],
+  ["mine", "Solo los míos"],
+  ["unassigned", "Sin asignar"],
+  ["hasAttachments", "Con adjuntos"],
+  ["onBehalf", "En nombre de otro"],
+  ["multiAssignee", "Varios responsables"],
+  ["transferred", "Transferido"],
+  ["reopened", "Reabierto"],
+  ["incident", "Incidente"],
+  ["responseBreached", "SLA de respuesta incumplido"],
+  ["aiPending", "Clasificación pendiente"],
+  ["priorityCorrected", "Prioridad corregida"],
+  ["merged", "Fusión"],
+  // Filtros por identificador, sobre todo desde una gráfica (spec §7.8.2): la chip no muestra
+  // el `ObjectId`, solo que el filtro está puesto y se puede quitar.
+  ["assigneeIds", "Encargado"],
+  ["requesterId", "Solicitante"],
+  ["createdById", "Creado por"],
+  ["areaIds", "Área"],
+  ["categoryIds", "Categoría"],
+]);
 
 /** Los que no se muestran con su valor, porque su valor es un identificador. */
 const OPAQUE = new Set(["assigneeIds", "requesterId", "createdById", "areaIds", "categoryIds"]);
 
 function activeChips(filters: Filters): { key: string; label: string }[] {
   return Object.entries(filters)
-    .filter(([key, value]) => CHIP_LABEL[key] && value !== undefined && value !== "")
-    .map(([key, value]) => ({
-      key,
-      label:
-        typeof value === "boolean" || OPAQUE.has(key)
-          ? CHIP_LABEL[key]!
-          : `${CHIP_LABEL[key]}: ${Array.isArray(value) ? value.join(", ") : value}`,
-    }));
+    .flatMap(([key, value]) => {
+      const name = CHIP_LABEL.get(key);
+
+      if (!name || value === undefined || value === "") return [];
+
+      const label =
+        value === true || value === false || OPAQUE.has(key)
+          ? name
+          : `${name}: ${Array.isArray(value) ? value.join(", ") : value}`;
+
+      return [{ key, label }];
+    });
 }

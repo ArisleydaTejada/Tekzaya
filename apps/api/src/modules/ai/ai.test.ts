@@ -1,7 +1,7 @@
 import { DEFAULT_SETTINGS } from "@tekzaya/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { z } from "zod";
-import { Notification, Settings, SETTINGS_ID } from "../../models/support.models";
+import { Notification, Settings, settingsId } from "../../models/support.models";
 import { Ticket } from "../../models/ticket.model";
 import {
   connect,
@@ -310,7 +310,7 @@ describe("IA-1 · sugerencia de área y categoría", () => {
     const stub = new StubAiProvider({ areaNumber: 1, confidence: 0.9 });
     setAiProvider(stub);
     await Settings.updateOne(
-      { _id: SETTINGS_ID },
+      { _id: settingsId() },
       { $set: { aiEnabled: { ...DEFAULT_SETTINGS.aiEnabled, suggestArea: false } } },
     );
     invalidateSettingsCache();

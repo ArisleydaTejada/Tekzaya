@@ -24,6 +24,7 @@ import { apiFetch } from "./client";
 const usersResponse = z.object({ items: z.array(adminUser) });
 const areasResponse = z.object({ items: z.array(adminArea) });
 const inviteResponse = z.object({ user: adminUser, link: accessLink });
+
 const userResponse = z.object({
   user: adminUser,
   /** Tickets de los que se sacó a la persona al desactivarla. */
@@ -35,12 +36,13 @@ export const adminKeys = {
   areas: ["admin", "areas"] as const,
 };
 
-// ── Personas ──────────────────────────────────────────────────
+// Personas
 
 export async function listUsers(query: Record<string, string> = {}): Promise<AdminUser[]> {
   const search = new URLSearchParams(
     Object.entries(query).filter(([, value]) => value !== ""),
   ).toString();
+
   return (await apiFetch(`/users${search ? `?${search}` : ""}`, usersResponse)).items;
 }
 
@@ -60,7 +62,7 @@ export function createAccessLink(id: string): Promise<AccessLink> {
   return apiFetch(`/users/${id}/access-link`, accessLink, { method: "POST" });
 }
 
-// ── Áreas ─────────────────────────────────────────────────────
+// Áreas
 
 export async function listAdminAreas(): Promise<AdminArea[]> {
   return (await apiFetch("/admin/areas", areasResponse)).items;
@@ -82,6 +84,10 @@ export async function updateArea(id: string, input: UpdateAreaInput): Promise<Ad
       body: JSON.stringify(input),
     })
   ).items;
+}
+
+export async function deleteArea(id: string): Promise<AdminArea[]> {
+  return (await apiFetch(`/admin/areas/${id}`, areasResponse, { method: "DELETE" })).items;
 }
 
 export async function addCategory(areaId: string, input: CategoryInput): Promise<AdminArea[]> {
@@ -118,7 +124,7 @@ export async function setSupervisors(
   ).items;
 }
 
-// ── Invitación y restablecimiento (sin sesión) ────────────────
+// Invitación y restablecimiento (sin sesión)
 
 export function readAccessLink(
   token: string,

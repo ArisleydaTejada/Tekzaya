@@ -1,7 +1,7 @@
 import { canManageUsers, type Actor } from "@tekzaya/shared";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { User } from "../models/user.model";
-import { ACCESS_COOKIE, verifyAccessToken } from "../modules/auth/tokens";
+import { ACCESS_COOKIE, isCurrentSession, verifyAccessToken, WrongTenantError, type TokenPayload } from "../modules/auth/tokens";
 import { AppError } from "./errors";
 
 declare global {
@@ -17,6 +17,9 @@ declare global {
  * Toda ruta que no sea de autenticación pasa por aquí. El actor se reconstruye
  * desde la base en cada petición, no desde el token: así un cambio de área o de
  * rol surte efecto de inmediato en vez de esperar a que caduque la sesión.
+ *
+ * Va siempre después de `resolveTenant`: el token tiene que ser de la empresa
+ * del subdominio y el usuario se busca solo dentro de ella (plan SaaS §3.2).
  */
 export const requireAuth: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   const token = (req.cookies as Record<string, string | undefined>)[ACCESS_COOKIE];
@@ -25,19 +28,33 @@ export const requireAuth: RequestHandler = (req: Request, res: Response, next: N
     return;
   }
 
-  let userId: string;
+  let payload: TokenPayload;
   try {
-    userId = verifyAccessToken(token).sub;
-  } catch {
-    next(new AppError(401, "session_expired", "Tu sesión expiró, vuelve a entrar"));
+    payload = verifyAccessToken(token);
+  } catch (error) {
+    next(
+      error instanceof WrongTenantError
+        ? new AppError(401, "unauthenticated", "Esta sesión es de otra empresa: inicia sesión aquí")
+        : new AppError(401, "session_expired", "Tu sesión expiró, vuelve a entrar"),
+    );
     return;
   }
 
-  void User.findById(userId)
+  void User.findById(payload.sub)
     .lean()
     .then((user) => {
       if (!user || user.status !== "active") {
         next(new AppError(401, "account_disabled", "Tu cuenta no está activa"));
+        return;
+      }
+      // La contraseña cambió desde que se abrió esta sesión (plan SaaS §5.3).
+      if (!isCurrentSession(payload, user)) {
+        next(new AppError(401, "session_expired", "Tu sesión se cerró: vuelve a entrar"));
+        return;
+      }
+      // Suplantación de solo lectura (plan SaaS §8.4): el operador ve, no cambia.
+      if (payload.imp?.ro && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+        next(new AppError(403, "impersonation_read_only", "Estás viendo la cuenta en modo de solo lectura"));
         return;
       }
       res.locals.actor = {

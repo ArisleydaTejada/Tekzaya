@@ -6,8 +6,9 @@ import { updateMyAvailability } from "../../api/auth";
 import { ME_QUERY_KEY, useAuth } from "../../auth/AuthContext";
 import { Avatar } from "../Avatar";
 import { Link } from "react-router-dom";
-import { ChevronDownIcon, MoonIcon, SunIcon, UserIcon } from "../icons";
+import { ChevronDownIcon, MoonIcon, PlusIcon, SunIcon, UserIcon } from "../icons";
 import { NotificationBell } from "./NotificationBell";
+import { OpenTabs } from "./OpenTabs";
 import { useTheme } from "../../theme/ThemeContext";
 
 interface TopbarProps {
@@ -28,13 +29,11 @@ export function Topbar({ onMenuClick }: TopbarProps) {
   if (!me) return null;
 
   const isAvailable = me.availability.state === "available";
+  const seesWorkOrders = me.role === "admin" || me.hasGlobalReadAccess || me.maintainsAssets;
 
   /*
-   * La barra superior es del color de la lateral, no del lienzo: las dos son
-   * cromo y juntas enmarcan el trabajo en forma de L. Pintada como el contenido
-   * parecía el borde de arriba de la página, y el único sitio donde se notaba
-   * que no lo era —la línea de abajo— se confundía con el canto de la primera
-   * tarjeta.
+   * Del color de la barra lateral, no del lienzo: juntas enmarcan el trabajo en L.
+   * Con el color del contenido, su borde inferior se confundía con el de la primera tarjeta.
    */
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-[var(--rail-bezel)] bg-[var(--rail-bg)] px-4 sm:px-6">
@@ -49,7 +48,19 @@ export function Topbar({ onMenuClick }: TopbarProps) {
         </svg>
       </button>
 
-      <div className="ml-auto flex items-center gap-2 sm:gap-3">
+      {/* Tickets y órdenes juntos, en cualquier pantalla. Las órdenes, solo a quien
+          las puede abrir (mismo criterio que su entrada en la barra lateral). */}
+      <OpenTabs seesWorkOrders={seesWorkOrders} />
+
+      <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+        {/* En el móvil, "Nuevo ticket" vivía solo dentro del menú: la acción principal queda a mano. */}
+        <Link
+          to="/tickets/nuevo"
+          aria-label="Nuevo ticket"
+          className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-white hover:bg-accent-dim lg:hidden"
+        >
+          <PlusIcon className="h-4 w-4" aria-hidden="true" />
+        </Link>
         <NotificationBell />
 
         <div className="relative">
@@ -58,7 +69,7 @@ export function Topbar({ onMenuClick }: TopbarProps) {
             onClick={() => setMenuOpen((v) => !v)}
             className="flex items-center gap-2 rounded-lg py-1 pl-1 pr-2 hover:bg-[var(--rail-surface-2)]"
           >
-            <Avatar name={me.name} initials={initialsOf(me.name)} src={me.avatarUrl} available={isAvailable} />
+            <Avatar name={me.name} initials={initialsOf(me.name)} src={me.avatarUrl} available={me.role === "requester" ? undefined : isAvailable} />
             <span className="hidden text-left leading-tight md:block">
               <span className="block text-sm font-medium text-[var(--rail-ink)]">{me.name}</span>
               <span className="block text-xs text-[var(--rail-ink-dim)]">
@@ -101,6 +112,7 @@ export function Topbar({ onMenuClick }: TopbarProps) {
                     {theme === "light" ? "Tema oscuro" : "Tema claro"}
                   </button>
                   <div className="my-1 border-t border-[var(--content-border)]" />
+                  {me.role !== "requester" && (
                   <button
                     onClick={() => {
                       availabilityMutation.mutate({ state: isAvailable ? "away" : "available" });
@@ -115,6 +127,7 @@ export function Topbar({ onMenuClick }: TopbarProps) {
                     />
                     {isAvailable ? "Marcarme como ausente" : "Marcarme como disponible"}
                   </button>
+                  )}
                   <button
                     onClick={logout}
                     className="block w-full rounded-lg px-3 py-2 text-left text-sm text-red hover:bg-red/10"

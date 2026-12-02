@@ -10,6 +10,10 @@ import { defineConfig, devices } from "@playwright/test";
  */
 const API_PORT = 4100;
 const WEB_PORT = 5174;
+/** Consola de plataforma (plan SaaS F5). */
+const CONSOLE_PORT = 5176;
+/** Landing (plan SaaS F6). */
+const LANDING_PORT = 4322;
 
 const apiEnv = {
   NODE_ENV: "test",
@@ -17,6 +21,7 @@ const apiEnv = {
   MONGODB_URI: "mongodb://localhost:27017/tekzaya_e2e",
   UPLOAD_DIR: "uploads/e2e",
   WEB_ORIGIN: `http://localhost:${WEB_PORT}`,
+  CONSOLE_ORIGIN: `http://localhost:${CONSOLE_PORT}`,
   // Vacías a propósito: una variable presente gana a la del .env.
   GEMINI_API_KEY: "",
   GOOGLE_CLIENT_ID: "",
@@ -65,6 +70,26 @@ export default defineConfig({
       command: `npm run dev --workspace @tekzaya/web -- --port ${WEB_PORT} --strictPort`,
       url: `http://localhost:${WEB_PORT}`,
       env: { API_PROXY_TARGET: `http://localhost:${API_PORT}` },
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      command: "npm run dev --workspace @tekzaya/console",
+      url: `http://localhost:${CONSOLE_PORT}`,
+      env: { API_PROXY_TARGET: `http://localhost:${API_PORT}`, CONSOLE_PORT: String(CONSOLE_PORT) },
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      // Los precios se leen de la API de los E2E, y "Prueba gratis" lleva a su web.
+      command: "npm run dev --workspace @tekzaya/landing",
+      url: `http://localhost:${LANDING_PORT}`,
+      env: {
+        LANDING_PORT: String(LANDING_PORT),
+        PUBLIC_API_URL: `http://localhost:${API_PORT}`,
+        PUBLIC_APP_URL: `http://localhost:${WEB_PORT}`,
+        PUBLIC_SITE_URL: `http://localhost:${LANDING_PORT}`,
+      },
       reuseExistingServer: false,
       timeout: 120_000,
     },

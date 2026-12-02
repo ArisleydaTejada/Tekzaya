@@ -1,6 +1,6 @@
 import { AGGREGATION_LABEL, type ReportWidget } from "@tekzaya/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { downloadWidgetCsv, reportKeys, runReportWidget, type ReportScopeRequest } from "../../api/reports";
 import { Plate } from "../../components/Plate";
 import { DownloadIcon, MoreIcon } from "../../components/icons";
@@ -19,17 +19,13 @@ const RASTERIZABLE = new Set([
   "radar",
 ]);
 
-const SPAN: Record<number, string> = {
-  1: "lg:col-span-2",
-  2: "lg:col-span-3",
-  3: "lg:col-span-6",
-};
+const SPAN = new Map([
+  [1, "lg:col-span-2"],
+  [2, "lg:col-span-3"],
+  [3, "lg:col-span-6"],
+]);
 
-/**
- * Una tarjeta, una consulta, un esqueleto de carga y un error propios: si una gráfica
- * falla, las demás siguen en pie (spec §7.8.8, rendimiento). La tarjeta KPI se pinta
- * sin marco porque ya lo trae `StatTile`.
- */
+/** Cada tarjeta carga y falla por su cuenta (spec §7.8.8). La KPI va sin marco porque ya lo trae `StatTile`. */
 export function WidgetCard({
   widget,
   scope,
@@ -44,7 +40,11 @@ export function WidgetCard({
   onEdit?: () => void;
   onRemove?: () => void;
   /** Pulsar una barra o una porción filtra la lista de abajo (spec §7.8.2). */
-  onDrill?: (dimension: NonNullable<ReportWidget["groupBy"]>, key: string) => void;
+  onDrill?: (
+    dimension: NonNullable<ReportWidget["groupBy"]>,
+    key: string,
+    source: NonNullable<ReportWidget["source"]>,
+  ) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const chartRef = useRef<HTMLDivElement>(null);
@@ -54,8 +54,27 @@ export function WidgetCard({
     queryFn: () => runReportWidget(scope, widget),
   });
 
-  const span = widget.chart === "kpi" ? "lg:col-span-2 xl:col-span-2" : SPAN[widget.layout.w] ?? SPAN[1]!;
+  // Abrir el menú ⋯ cambia el estado de la tarjeta; si eso volviera a pintar la
+  // gráfica, Recharts repetiría la animación y escondería las etiquetas justo cuando
+  // se descarga el PNG.
+  const groupBy = widget.groupBy;
+  const source = widget.source ?? "tickets";
+
+  const chart = useMemo(
+    () =>
+      query.data ? (
+        <ReportChart
+          widget={widget}
+          result={query.data}
+          {...(onDrill && groupBy ? { onSelect: (key: string) => onDrill(groupBy, key, source) } : {})}
+        />
+      ) : null,
+    [widget, query.data, onDrill, groupBy, source],
+  );
+
+  const span = widget.chart === "kpi" ? "lg:col-span-2 xl:col-span-2" : SPAN.get(widget.layout.w) ?? "lg:col-span-2";
   const aggregation = widget.measures[0]?.aggregation;
+
   const subtitle = [
     widget.measures.map((item) => item.key).length > 1 ? `${widget.measures.length} medidas` : null,
     aggregation ? AGGREGATION_LABEL[aggregation] : null,
@@ -108,15 +127,9 @@ export function WidgetCard({
       <div ref={chartRef} className="flex-1">
         {query.isPending && <Skeleton />}
         {query.isError && <Failed />}
-        {query.data && (
-          <ReportChart
-            widget={widget}
-            result={query.data}
-            {...(onDrill && widget.groupBy
-              ? { onSelect: (key: string) => onDrill(widget.groupBy!, key) }
-              : {})}
-          />
-        )}
+        {/* La lista de abajo es la del módulo del reporte; la página decide qué
+            dimensiones de cada fuente sabe filtrar. */}
+        {chart}
       </div>
     </Plate>
   );
@@ -195,6 +208,7 @@ function Menu({
                 icon
                 onClick={async () => {
                   setOpen(false);
+
                   try {
                     if (chartRef.current) await downloadChartPng(chartRef.current, widget.title);
                   } catch (cause) {

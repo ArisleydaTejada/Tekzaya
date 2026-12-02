@@ -33,3 +33,6 @@ Thumbs.db
 
 # Sesiones guardadas por las pruebas E2E
 e2e/.auth/
+
+# Mailpit descargado localmente (ver README → Correo). No se versiona.
+apps/utils/

@@ -1,14 +1,21 @@
 import {
   autocompleteInput,
   canReadInternalNotes,
+  canViewAssetDetails,
+  FINAL_WORK_ORDER_STATUSES,
   isAdmin,
+  isAreaMember,
+  isSupervisorOf,
+  reportDraftInput,
   suggestAreaInput,
   type AutocompleteInput,
+  type ReportDraftInput,
   type SuggestAreaInput,
 } from "@tekzaya/shared";
 import { Router } from "express";
 import { AppError } from "../../middleware/errors";
 import { validateBody } from "../../middleware/validate";
+import { assetRefOf, loadVisibleAsset } from "../assets/asset.access";
 import {
   idOf,
   loadVisibleTicket,
@@ -16,6 +23,9 @@ import {
   routeParam,
   type LeanTicket,
 } from "../tickets/ticket.access";
+import { loadVisibleWorkOrder } from "../workOrders/workOrder.access";
+import { repairEstimate, replacementAdvice } from "./ai.maintenance";
+import { draftReport } from "./ai.reports";
 import {
   aiStatus,
   autocomplete,
@@ -127,7 +137,7 @@ router.post("/ai/tickets/:id/incident", async (req, res) => {
   const ticket = await loadVisibleTicket(routeParam(req.params["id"]), actor);
   const ref = refOf(ticket.toObject() as LeanTicket);
 
-  if (!isAdmin(actor) && actor.areaId !== ref.areaId) {
+  if (!isAdmin(actor) && !isAreaMember(actor, ref.areaId)) {
     throw new AppError(403, "forbidden", "Solo el área que atiende el ticket busca incidentes");
   }
 
@@ -140,12 +150,54 @@ router.post("/tickets/:id/incident/dismiss", async (req, res) => {
   const ref = refOf(ticket.toObject() as LeanTicket);
 
   // Descartar un incidente afecta a todo el grupo: es decisión del supervisor.
-  if (!isAdmin(actor) && !(actor.isAreaSupervisor && actor.areaId === ref.areaId)) {
+  if (!isSupervisorOf(actor, ref.areaId)) {
     throw new AppError(403, "forbidden", "Solo el supervisor del área descarta un incidente");
   }
 
   await dismissIncident(String(idOf(ticket)));
   res.status(204).end();
+});
+
+// ── Módulo 2 · ¿Reparar o reemplazar? ───────────────────────
+
+/**
+ * Lo pide la ficha del equipo al abrirse. Habla de costos y del historial, que
+ * son del área (plan §3): el empleado que ve su laptop no lo recibe.
+ */
+router.get("/ai/assets/:id/replacement", async (req, res) => {
+  const actor = res.locals.actor;
+  const asset = await loadVisibleAsset(routeParam(req.params["id"]), actor);
+  if (!canViewAssetDetails(actor, assetRefOf(asset))) {
+    throw new AppError(403, "forbidden", "El historial del equipo es del área que lo mantiene");
+  }
+  res.json({ advice: await replacementAdvice(asset) });
+});
+
+// ── Módulo 2 · Estimación del costo de una reparación ────────
+
+/**
+ * Lo pide el botón «Estimar costo» de una correctiva abierta: la que ya terminó
+ * tiene su costo real, y un preventivo no es una reparación.
+ */
+router.post("/ai/work-orders/:id/estimate", async (req, res) => {
+  const actor = res.locals.actor;
+  const order = await loadVisibleWorkOrder(routeParam(req.params["id"]), actor);
+  if (order.type !== "corrective" || (FINAL_WORK_ORDER_STATUSES as readonly string[]).includes(order.status)) {
+    throw new AppError(409, "not_estimable", "Solo se estima el costo de una orden correctiva abierta");
+  }
+  res.json(await repairEstimate(order));
+});
+
+// ── Reportes a partir de una descripción ─────────────────────
+
+/**
+ * Devuelve un borrador del constructor, nunca datos: las gráficas se calculan
+ * después con `/reports/query`. Cualquiera que entra en Reportes puede pedirlo,
+ * porque el borrador sale de su propio catálogo.
+ */
+router.post("/ai/reports/draft", validateBody(reportDraftInput), async (req, res) => {
+  const input = req.body as ReportDraftInput;
+  res.json(await draftReport(res.locals.actor, input.prompt));
 });
 
 export default router;
