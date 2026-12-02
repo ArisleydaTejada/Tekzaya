@@ -1,4 +1,4 @@
-import { formatUsd, INVOICE_STATUS_LABELS, INVOICE_STATUSES } from "@tekzaya/shared";
+import { formatUsd, INVOICE_STATUS_LABELS, INVOICE_STATUSES, isUnpaidInvoice } from "@tekzaya/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -59,7 +59,7 @@ export default function BillingPage() {
               <Td className="tabular">{formatUsd(invoice.total)}</Td>
               <Td>{INVOICE_STATUS_LABELS[invoice.status]}</Td>
               <Td className="text-right">
-                {can && invoice.status === "failed" && (
+                {can && isUnpaidInvoice(invoice.status) && (
                   <button type="button" className={SECONDARY} disabled={markPaid.isPending} onClick={() => markPaid.mutate({ tenantId: invoice.tenantId, number: invoice.number })}>
                     Marcar como pagada
                   </button>

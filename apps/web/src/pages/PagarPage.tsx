@@ -9,6 +9,7 @@ import {
   formatExpiry,
   formatUsd,
   INVALID_CARD,
+  isUnpaidInvoice,
   luhnValid,
   PLAN_CODES,
   TEST_CARDS,
@@ -23,7 +24,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { billingKeys, checkout, getBilling, getBillingAccount, getQuote, invoicePdfUrl, payInvoice } from "../api/billing";
+import { billingKeys, checkout, getBilling, getBillingAccount, getQuote, invoicePdfUrl, payInvoice, renewEarly } from "../api/billing";
 import { ApiRequestError } from "../api/client";
 import { ME_QUERY_KEY, useAuth } from "../auth/AuthContext";
 import { PLAN_PATH } from "../auth/plan";
@@ -76,6 +77,7 @@ function validate(form: CardForm): CardValidation {
 
   const cvcLength = cvcLengthOf(form.number);
   const cvc = form.cvc.trim();
+
   if (cvc.length !== cvcLength || digitsOnly(cvc) !== cvc) errors.cvc = `El CVC tiene ${cvcLength} dígitos`;
 
   if (!form.name.trim()) errors.name = "Escribe el nombre que figura en la tarjeta";
@@ -99,6 +101,7 @@ function messageOf(error: Error): string {
 export default function PagarPage() {
   const [params] = useSearchParams();
   const invoiceNumber = params.get("factura");
+  const renewing = params.has("renovar");
   const account = useQuery({ queryKey: billingKeys.account, queryFn: getBillingAccount });
   const demoMode = account.data?.demoMode ?? false;
   const [done, setDone] = useState(false);
@@ -119,10 +122,12 @@ export default function PagarPage() {
           Pago seguro
         </span>
       </div>
-      <h1 className="sr-only">{invoiceNumber ? `Pagar la factura ${invoiceNumber}` : "Pago"}</h1>
+      <h1 className="sr-only">{invoiceNumber ? `Pagar la factura ${invoiceNumber}` : renewing ? "Renovar la suscripción" : "Pago"}</h1>
       <Steps current={done ? 3 : 2} />
       {invoiceNumber ? (
         <PayInvoice number={invoiceNumber} demoMode={demoMode} onPaid={onPaid} />
+      ) : renewing ? (
+        <RenewEarly demoMode={demoMode} onPaid={onPaid} />
       ) : (
         <PayPlan params={params} demoMode={demoMode} onPaid={onPaid} />
       )}
@@ -264,7 +269,7 @@ function PayInvoice({ number, demoMode, onPaid }: PayProps & { number: string })
 
   if (!invoice) return <p className="text-center text-sm text-red">No encontramos la factura {number}.</p>;
 
-  if (invoice.status !== "failed" && !paidHere) {
+  if (!isUnpaidInvoice(invoice.status) && !paidHere) {
     return (
       <p className="text-center text-sm text-[var(--content-ink)]">
         La factura {invoice.number} ya está pagada.{" "}
@@ -294,6 +299,53 @@ function PayInvoice({ number, demoMode, onPaid }: PayProps & { number: string })
           {invoice.failureReason && <p className="mt-2 text-xs text-red">No se pudo cobrar: {invoice.failureReason}.</p>}
         </OrderItem>
         <Lines lines={invoice.lines} total={invoice.total} />
+      </OrderSummary>
+    </div>
+  );
+}
+
+/** El próximo período, pagado antes de que venza (desde 5 días antes). */
+function RenewEarly({ demoMode, onPaid }: PayProps) {
+  const account = useQuery({ queryKey: billingKeys.account, queryFn: getBillingAccount });
+  const sub = account.data?.subscription ?? null;
+  // Al pagar, la cuenta se refresca con el período nuevo: la confirmación tiene que quedarse.
+  const [paidHere, setPaidHere] = useState(false);
+  const [renewal, setRenewal] = useState(sub?.renewal ?? null);
+  const shown = renewal ?? sub?.renewal ?? null;
+
+  if (account.isLoading) return <div role="status" aria-label="Cargando la renovación" className="h-64 animate-pulse rounded-2xl bg-[var(--content-surface)]" />;
+
+  if (!shown || (!shown.available && !paidHere)) {
+    return (
+      <p className="text-center text-sm text-[var(--content-ink)]">
+        {shown ? `Podrás renovar por adelantado desde el ${formatDate(shown.opensAt)}.` : "No hay una renovación que pagar ahora."}{" "}
+        <Link to={PLAN_PATH} className="font-semibold text-accent-ink hover:underline">
+          Volver a Plan y facturación
+        </Link>
+      </p>
+    );
+  }
+
+  return (
+    <div className="grid items-start gap-6 lg:grid-cols-[1.15fr_1fr]">
+      <PaymentForm
+        amount={shown.total}
+        demoMode={demoMode}
+        onPaid={onPaid}
+        pay={async (card) => {
+          setRenewal(shown);
+          const result = await renewEarly(card ? { card } : {});
+
+          setPaidHere(true);
+
+          return result;
+        }}
+      />
+      <OrderSummary>
+        <OrderItem title="Renovación anticipada" detail={`Del ${formatDate(shown.periodStart)} al ${formatDate(shown.periodEnd)}`}>
+          <p className="mt-2 text-xs text-[var(--content-ink-dim)]">El período nuevo empieza cuando termina el actual: no pierdes ningún día.</p>
+        </OrderItem>
+        <Lines lines={shown.lines} total={shown.total} />
       </OrderSummary>
     </div>
   );
@@ -400,7 +452,7 @@ function BrandMark({ brand }: { brand: CardBrand }) {
 
 const ACCEPTED: CardBrand[] = ["visa", "mastercard", "discover", "amex"];
 
-const isAccepted = (brand: string): brand is CardBrand => (ACCEPTED as string[]).includes(brand);
+const isAccepted = (brand: string): brand is CardBrand => ACCEPTED.some((accepted) => accepted === brand);
 
 function PaymentOption({
   checked,

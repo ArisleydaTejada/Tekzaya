@@ -89,6 +89,11 @@ const subscriptionSchema = new Schema(
     creditCents: { type: Number, default: 0 },
     /** Control de demostración (§7.7): la próxima renovación falla aunque la tarjeta sea buena. */
     forceRenewalFailure: { type: Boolean, default: false },
+    /**
+     * Pago automático: al vencer se cobra a la tarjeta guardada. Sin él, el ciclo
+     * deja una factura `open` y la empresa entra al mismo período de gracia.
+     */
+    autoRenew: { type: Boolean, default: true },
     /** Avisos por correo ya enviados en el ciclo actual (`trial_ending`, `read_only`…), para no repetirlos. */
     notices: { type: [String], default: [] },
     canceledAt: { type: Date },

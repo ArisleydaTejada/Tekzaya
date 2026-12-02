@@ -178,14 +178,47 @@ export const billingQuote = z.object({
 });
 export type BillingQuote = z.infer<typeof billingQuote>;
 
-export const INVOICE_STATUSES = ["paid", "failed", "refunded"] as const;
+/** `open`: venció con el pago automático desactivado; nadie intentó cobrarla. */
+export const INVOICE_STATUSES = ["paid", "failed", "open", "refunded"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
   paid: "Pagada",
   failed: "Pago fallido",
+  open: "Pendiente de pago",
   refunded: "Reembolsada",
 };
+
+/** Una factura que todavía hay que pagar: la rechazó la tarjeta o espera el pago manual. */
+export const UNPAID_INVOICE_STATUSES = ["failed", "open"] as const satisfies readonly InvoiceStatus[];
+
+export function isUnpaidInvoice(status: InvoiceStatus): boolean {
+  return (UNPAID_INVOICE_STATUSES as readonly InvoiceStatus[]).includes(status);
+}
+
+/** Desde cuántos días antes del vencimiento se puede renovar a mano. */
+export const EARLY_RENEWAL_DAYS = 5;
+
+export const autoRenewInput = z.object({ autoRenew: z.boolean() });
+export type AutoRenewInput = z.infer<typeof autoRenewInput>;
+
+/** Renovar antes del vencimiento: sin `card`, con la tarjeta guardada. */
+export const renewInput = z.object({ card: cardInput.optional() });
+export type RenewInput = z.infer<typeof renewInput>;
+
+/** El próximo período, para el botón "Renovar ahora" y su página de pago. */
+export const renewalView = z.object({
+  /** Lo que se cobra, ya con el saldo a favor descontado. */
+  total: z.number().int(),
+  lines: z.array(invoiceLine),
+  periodStart: z.string(),
+  periodEnd: z.string(),
+  /** Desde cuándo se puede pagar (5 días antes del vencimiento). */
+  opensAt: z.string(),
+  /** Ya se puede pagar: dentro de los 5 días, sin facturas pendientes ni cancelación. */
+  available: z.boolean(),
+});
+export type RenewalView = z.infer<typeof renewalView>;
 
 export const invoiceView = z.object({
   number: z.string(),
@@ -269,6 +302,10 @@ export const billingAccount = z.object({
     .extend({
       paymentMethod: savedCard.nullable(),
       creditCents: z.number().int(),
+      /** Al vencer se cobra solo a la tarjeta guardada; si no, queda una factura pendiente. */
+      autoRenew: z.boolean(),
+      /** Solo con una suscripción pagada y al día que no se va a cancelar. */
+      renewal: renewalView.nullable(),
     })
     .nullable(),
   invoices: z.array(invoiceView),

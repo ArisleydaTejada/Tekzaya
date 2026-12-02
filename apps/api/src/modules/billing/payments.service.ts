@@ -3,6 +3,10 @@ import {
   DAY_MS,
   DOWNGRADE_GRACE_DAYS,
   downgradeConflicts,
+  EARLY_RENEWAL_DAYS,
+  isUnpaidInvoice,
+  UNPAID_INVOICE_STATUSES,
+  type RenewalView,
   cardBehaviorOf,
   detectCardBrand,
   digitsOnly,
@@ -98,10 +102,11 @@ async function loadTenant(): Promise<TenantDoc> {
 
 export async function accountView(): Promise<BillingAccount> {
   const tenant = await loadTenant();
-  const [view, sub, invoices] = await Promise.all([
+  const [view, sub, invoices, hasUnpaid] = await Promise.all([
     currentSubscription(),
-    Subscription.findOne({}).select("paymentMethod creditCents").lean(),
+    loadSubscription(),
     Invoice.find({}).sort({ number: -1 }).limit(36).lean<InvoiceDoc[]>(),
+    Invoice.exists(unpaidFilter),
   ]);
   const graceUntil = tenant.downgradeGrace?.until;
   return {
@@ -112,6 +117,8 @@ export async function accountView(): Promise<BillingAccount> {
             ? { brand: sub.paymentMethod.brand ?? "", last4: sub.paymentMethod.last4 }
             : null,
           creditCents: sub?.creditCents ?? 0,
+          autoRenew: sub?.autoRenew ?? true,
+          renewal: await renewalView(tenant, sub, Boolean(hasUnpaid)),
         }
       : null,
     invoices: invoices.map(toInvoiceView),
@@ -305,6 +312,130 @@ async function createInvoice(data: NewInvoice): Promise<InvoiceDoc> {
   return created.toObject() as InvoiceDoc;
 }
 
+// ── Renovación: automática, anticipada o manual ──────────────
+
+interface NextPeriod {
+  periodStart: Date;
+  periodEnd: Date;
+  lines: InvoiceLine[];
+  amount: number;
+  creditApplied: number;
+  total: number;
+}
+
+/** El período que sigue a `periodStart`, con el saldo a favor descontado. */
+function nextPeriodOf(sub: Pick<SubDoc, "interval" | "unitAmount" | "creditCents">, plan: PlanDoc | null, periodStart: Date, timeZone: string): NextPeriod {
+  const interval = (sub.interval ?? "month") as BillingInterval;
+  const fmt = dayFormat(timeZone);
+  const periodEnd = addInterval(periodStart, interval);
+  const amount = unitAmountOf(sub, plan);
+  const creditApplied = Math.min(sub.creditCents ?? 0, amount);
+  const lines: InvoiceLine[] = [
+    {
+      description: `${plan ? describePlan(plan, interval) : "Suscripción"} · del ${fmt.format(periodStart)} al ${fmt.format(periodEnd)}`,
+      amount,
+    },
+    ...(creditApplied > 0 ? [{ description: "Saldo a favor aplicado", amount: -creditApplied }] : []),
+  ];
+  return { periodStart, periodEnd, lines, amount, creditApplied, total: amount - creditApplied };
+}
+
+const unpaidFilter = { status: { $in: [...UNPAID_INVOICE_STATUSES] } };
+
+/** Desde cuándo se puede renovar a mano: `EARLY_RENEWAL_DAYS` antes del vencimiento. */
+const renewalOpensAt = (periodEnd: Date) => new Date(periodEnd.getTime() - EARLY_RENEWAL_DAYS * DAY_MS);
+
+async function renewalView(tenant: TenantDoc, sub: SubDoc | null, hasUnpaid: boolean): Promise<RenewalView | null> {
+  if (sub?.status !== "active" || sub.cancelAtPeriodEnd || !sub.currentPeriodEnd) return null;
+  const plan = await Plan.findById(sub.planId).lean<PlanDoc>();
+  const next = nextPeriodOf(sub, plan, sub.currentPeriodEnd, tenant.timezone);
+  const opensAt = renewalOpensAt(sub.currentPeriodEnd);
+  return {
+    total: next.total,
+    lines: next.lines,
+    periodStart: next.periodStart.toISOString(),
+    periodEnd: next.periodEnd.toISOString(),
+    opensAt: opensAt.toISOString(),
+    available: !hasUnpaid && billingNow(tenant) >= opensAt,
+  };
+}
+
+/**
+ * Pagar el próximo período antes de que venza (desde 5 días antes). El período
+ * nuevo empieza donde termina el actual: no se pierde ningún día. El job ya no
+ * cobra en esa fecha, porque el vencimiento se movió.
+ */
+export async function renewEarly(card: CardInput | undefined): Promise<InvoiceView> {
+  const tenant = await loadTenant();
+  const sub = await loadSubscription();
+  const now = billingNow(tenant);
+  if (sub?.status !== "active" || !sub.currentPeriodEnd) {
+    throw new AppError(409, "not_active", "Solo se puede renovar una suscripción pagada y al día");
+  }
+  if (sub.cancelAtPeriodEnd) {
+    throw new AppError(409, "cancel_pending", "Tu suscripción termina al final del período: reactívala antes de renovarla");
+  }
+  if (await Invoice.exists(unpaidFilter)) throw new AppError(409, "invoice_pending", "Primero paga la factura pendiente");
+  const opensAt = renewalOpensAt(sub.currentPeriodEnd);
+  if (now < opensAt) {
+    throw new AppError(409, "renewal_not_open", `Podrás renovar desde el ${dayFormat(tenant.timezone).format(opensAt)}`);
+  }
+
+  const plan = await Plan.findById(sub.planId).lean<PlanDoc>();
+  const next = nextPeriodOf(sub, plan, sub.currentPeriodEnd, tenant.timezone);
+  const resolved = resolveCard(card, sub);
+  // Lo paga una persona en la pantalla, no el job: no es un cargo de renovación automática.
+  const result = await charge(tenant._id, next.total, resolved.gateway, "initial", "Renovación anticipada");
+  if (!result.ok) throw new AppError(402, PAYMENT_DECLINED, result.reason);
+
+  const invoice = await createInvoice({
+    status: "paid",
+    kind: "renewal",
+    lines: next.lines,
+    total: next.total,
+    creditApplied: next.creditApplied,
+    issuedAt: now,
+    paidAt: now,
+    periodStart: next.periodStart,
+    periodEnd: next.periodEnd,
+    card: { brand: resolved.saved.brand, last4: resolved.saved.last4 },
+    ...(result.chargeId ? { chargeId: result.chargeId } : {}),
+  });
+
+  sub.set({
+    currentPeriodStart: next.periodStart,
+    currentPeriodEnd: next.periodEnd,
+    creditCents: (sub.creditCents ?? 0) - next.creditApplied,
+    paymentMethod: resolved.saved,
+    // Esta era la renovación que iba a fallar: ya está pagada.
+    forceRenewalFailure: false,
+    notices: (sub.notices ?? []).filter((notice) => !notice.startsWith("renewal_due_")),
+  });
+  await sub.save();
+  const mrr = toMonthly(next.amount, (sub.interval ?? "month") as BillingInterval);
+  await SubscriptionEvent.create({
+    type: "renewed",
+    mrrBefore: mrr,
+    mrrAfter: mrr,
+    at: now,
+    meta: { invoice: formatInvoiceNumber(invoice.number), early: true },
+  });
+  return toInvoiceView(invoice);
+}
+
+/** Encender o apagar el pago automático. Encenderlo pide una tarjeta guardada. */
+export async function setAutoRenew(autoRenew: boolean): Promise<void> {
+  const sub = await loadSubscription();
+  if (sub?.status !== "active") {
+    throw new AppError(409, "not_active", "El pago automático se elige con una suscripción pagada y al día");
+  }
+  if (autoRenew && !sub.paymentMethod?.last4) {
+    throw new AppError(422, "card_required", "Agrega una tarjeta para activar el pago automático");
+  }
+  sub.autoRenew = autoRenew;
+  await sub.save();
+}
+
 /**
  * Elegir plan y pagar (§7.4, pasos 1 a 4): alta tras la prueba, cambio de plan,
  * de intervalo o de técnicos. Si la pasarela rechaza, no cambia nada.
@@ -314,7 +445,7 @@ export async function checkout(input: CheckoutInput): Promise<InvoiceView> {
   const sub = await loadSubscription();
   const now = billingNow(tenant);
 
-  if (await Invoice.exists({ status: "failed" })) {
+  if (await Invoice.exists(unpaidFilter)) {
     throw new AppError(409, "invoice_pending", "Primero paga la factura pendiente");
   }
   if (sub?.cancelAtPeriodEnd) {
@@ -443,7 +574,7 @@ async function settleInvoice(
 export async function payInvoice(numberText: string, card: CardInput | undefined): Promise<InvoiceView> {
   const tenant = await loadTenant();
   const invoice = await findInvoice(numberText);
-  if (invoice.status !== "failed") throw new AppError(409, "invoice_not_due", "Esta factura no tiene un pago pendiente");
+  if (!isUnpaidInvoice(invoice.status)) throw new AppError(409, "invoice_not_due", "Esta factura no tiene un pago pendiente");
 
   const sub = await loadSubscription();
   const resolved = resolveCard(card, sub);
@@ -459,7 +590,7 @@ export async function payInvoice(numberText: string, card: CardInput | undefined
 export async function markInvoicePaid(numberText: string): Promise<InvoiceView> {
   const tenant = await loadTenant();
   const invoice = await findInvoice(numberText);
-  if (invoice.status !== "failed") throw new AppError(409, "invoice_not_due", "Esta factura no tiene un pago pendiente");
+  if (!isUnpaidInvoice(invoice.status)) throw new AppError(409, "invoice_not_due", "Esta factura no tiene un pago pendiente");
   await settleInvoice(invoice, { at: billingNow(tenant), manual: true });
   return toInvoiceView((await Invoice.findById(invoice._id).lean<InvoiceDoc>())!);
 }
@@ -562,34 +693,28 @@ export async function runBillingCycle(): Promise<string> {
       break;
     }
 
-    const periodEnd = addInterval(periodStart, interval);
-    const amount = unitAmountOf(sub, plan);
-    const creditApplied = Math.min(sub.creditCents ?? 0, amount);
-    const lines: InvoiceLine[] = [
-      {
-        description: `${plan ? describePlan(plan, interval) : "Suscripción"} · del ${fmt.format(periodStart)} al ${fmt.format(periodEnd)}`,
-        amount,
-      },
-      ...(creditApplied > 0 ? [{ description: "Saldo a favor aplicado", amount: -creditApplied }] : []),
-    ];
-    const total = amount - creditApplied;
+    const { periodEnd, lines, creditApplied, total } = nextPeriodOf(sub, plan, periodStart, tenant.timezone);
     const pm = sub.paymentMethod;
-    const result = pm?.last4
-      ? await charge(
-          tenant._id,
-          total,
-          { brand: pm.brand ?? "visa", last4: pm.last4, behavior: (pm.testCard ?? "success") as TestCardBehavior },
-          "renewal",
-          "Renovación",
-          sub.forceRenewalFailure ?? false,
-        )
-      : ({ ok: false, reason: "No hay una tarjeta guardada" } as const);
-    sub.forceRenewalFailure = false;
+    // Sin pago automático no se intenta cobrar: queda una factura pendiente (salvo que el saldo a favor la cubra).
+    const manual = sub.autoRenew === false && total > 0;
+    const result = manual
+      ? null
+      : pm?.last4 || total <= 0
+        ? await charge(
+            tenant._id,
+            total,
+            { brand: pm?.brand ?? "visa", last4: pm?.last4 ?? "", behavior: (pm?.testCard ?? "success") as TestCardBehavior },
+            "renewal",
+            "Renovación",
+            sub.forceRenewalFailure ?? false,
+          )
+        : ({ ok: false, reason: "No hay una tarjeta guardada" } as const);
+    if (!manual) sub.forceRenewalFailure = false;
     sub.currentPeriodStart = periodStart;
     sub.currentPeriodEnd = periodEnd;
 
     const invoice = await createInvoice({
-      status: result.ok ? "paid" : "failed",
+      status: !result ? "open" : result.ok ? "paid" : "failed",
       kind: "renewal",
       lines,
       total,
@@ -597,11 +722,15 @@ export async function runBillingCycle(): Promise<string> {
       issuedAt: periodStart,
       periodStart,
       periodEnd,
-      ...(pm?.last4 ? { card: { brand: pm.brand ?? "visa", last4: pm.last4 } } : {}),
-      ...(result.ok ? { paidAt: periodStart, ...(result.chargeId ? { chargeId: result.chargeId } : {}) } : { failureReason: result.reason }),
+      ...(result && pm?.last4 ? { card: { brand: pm.brand ?? "visa", last4: pm.last4 } } : {}),
+      ...(!result
+        ? {}
+        : result.ok
+          ? { paidAt: periodStart, ...(result.chargeId ? { chargeId: result.chargeId } : {}) }
+          : { failureReason: result.reason }),
     });
 
-    if (result.ok) {
+    if (result?.ok) {
       sub.creditCents = (sub.creditCents ?? 0) - creditApplied;
       await SubscriptionEvent.create({ type: "renewed", mrrBefore: mrr, mrrAfter: mrr, at: periodStart, meta: { invoice: formatInvoiceNumber(invoice.number) } });
       done.push(`renovada (${formatInvoiceNumber(invoice.number)})`);
@@ -619,18 +748,47 @@ export async function runBillingCycle(): Promise<string> {
       mrrBefore: mrr,
       mrrAfter: 0,
       at: periodStart,
-      meta: { invoice: formatInvoiceNumber(invoice.number), reason: !result.ok ? result.reason : undefined },
+      meta: { invoice: formatInvoiceNumber(invoice.number), reason: result ? result.reason : "Pago automático desactivado" },
     });
-    await notifyBillingAdmins(tenant, {
-      subject: "No pudimos cobrar tu suscripción a Tekzaya",
-      title: "Tu pago no se pudo cobrar",
-      paragraphs: [
-        `La renovación de ${tenant.name} por ${formatUsd(total)} fue rechazada${!result.ok ? `: ${result.reason.toLowerCase()}` : ""}.`,
-        `Todo sigue funcionando hasta el ${fmt.format(new Date(periodStart.getTime() + PAST_DUE_GRACE_DAYS * DAY_MS))}. Después la cuenta queda en solo lectura y, el ${fmt.format(new Date(periodStart.getTime() + PAST_DUE_SUSPEND_DAYS * DAY_MS))}, suspendida.`,
-      ],
-      action: "Pagar ahora",
-    });
-    done.push(`pago fallido (${formatInvoiceNumber(invoice.number)})`);
+    const deadlines = `Todo sigue funcionando hasta el ${fmt.format(new Date(periodStart.getTime() + PAST_DUE_GRACE_DAYS * DAY_MS))}. Después la cuenta queda en solo lectura y, el ${fmt.format(new Date(periodStart.getTime() + PAST_DUE_SUSPEND_DAYS * DAY_MS))}, suspendida.`;
+    await notifyBillingAdmins(
+      tenant,
+      result
+        ? {
+            subject: "No pudimos cobrar tu suscripción a Tekzaya",
+            title: "Tu pago no se pudo cobrar",
+            paragraphs: [`La renovación de ${tenant.name} por ${formatUsd(total)} fue rechazada: ${result.reason.toLowerCase()}.`, deadlines],
+            action: "Pagar ahora",
+          }
+        : {
+            subject: "Tu suscripción a Tekzaya venció",
+            title: "Paga para renovar tu suscripción",
+            paragraphs: [
+              `La suscripción de ${tenant.name} venció el ${fmt.format(periodStart)}. Como el pago automático está desactivado, la factura ${formatInvoiceNumber(invoice.number)} por ${formatUsd(total)} quedó pendiente.`,
+              deadlines,
+            ],
+            action: "Pagar ahora",
+          },
+    );
+    done.push(`${result ? "pago fallido" : "factura pendiente"} (${formatInvoiceNumber(invoice.number)})`);
+  }
+
+  // Pago manual: un aviso cuando se abre la renovación, 5 días antes de vencer.
+  if (sub.status === "active" && sub.autoRenew === false && !sub.cancelAtPeriodEnd && sub.currentPeriodEnd) {
+    const key = `renewal_due_${sub.currentPeriodEnd.toISOString().slice(0, 10)}`;
+    if (now >= renewalOpensAt(sub.currentPeriodEnd) && !notices.has(key)) {
+      notices.add(key);
+      const next = nextPeriodOf(sub, plan, sub.currentPeriodEnd, tenant.timezone);
+      await notifyBillingAdmins(tenant, {
+        subject: "Tu suscripción a Tekzaya vence pronto",
+        title: `Tu suscripción vence el ${fmt.format(sub.currentPeriodEnd)}`,
+        paragraphs: [
+          `El pago automático está desactivado. Renueva por ${formatUsd(next.total)} antes de esa fecha para que tu equipo siga trabajando sin interrupciones.`,
+        ],
+        action: "Renovar ahora",
+      });
+      done.push("aviso de vencimiento");
+    }
   }
 
   // Tramos del impago (§7.6).

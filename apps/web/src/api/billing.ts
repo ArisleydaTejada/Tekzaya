@@ -4,6 +4,7 @@ import {
   billingQuote,
   paymentResult,
   type AdvanceClockInput,
+  type AutoRenewInput,
   type BillingAccount,
   type BillingOverview,
   type BillingQuote,
@@ -11,6 +12,7 @@ import {
   type PayInvoiceInput,
   type PaymentResult,
   type QuoteInput,
+  type RenewInput,
 } from "@tekzaya/shared";
 import { z } from "zod";
 import { apiFetch } from "./client";
@@ -44,6 +46,15 @@ export function payInvoice(number: string, input: PayInvoiceInput): Promise<Paym
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+/** Pagar el próximo período antes de que venza (desde 5 días antes). */
+export function renewEarly(input: RenewInput): Promise<PaymentResult> {
+  return apiFetch("/billing/renew", paymentResult, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function setAutoRenew(input: AutoRenewInput): Promise<BillingAccount> {
+  return apiFetch("/billing/auto-renew", billingAccount, { method: "PUT", body: JSON.stringify(input) });
 }
 
 export function cancelSubscription(): Promise<BillingAccount> {

@@ -495,3 +495,98 @@ describe("el trabajo diario y las facturas", () => {
     expect((await buy(employee, CARDS.ok)).status).toBe(403);
   });
 });
+
+describe("renovar por adelantado y pago automático", () => {
+  /** Adelanta el reloj hasta `daysBefore` días antes del vencimiento actual. */
+  async function goToDaysBeforeEnd(agent: request.Agent, daysBefore: number) {
+    const end = (await Subscription.findOne({}).lean())!.currentPeriodEnd!;
+    // El reloj de facturación, que las pruebas anteriores pudieron adelantar.
+    const now = new Date((await agent.get("/api/v1/billing/account").expect(200)).body.state.now);
+    const days = Math.floor((end.getTime() - now.getTime()) / DAY_MS) - daysBefore;
+    await agent.post("/api/v1/billing/demo/advance-clock").send({ days }).expect(200);
+  }
+
+  it("se puede renovar desde 5 días antes, y el período nuevo empieza donde termina el actual", async () => {
+    const agent = await admin();
+    await buy(agent, CARDS.ok);
+    const before = (await Subscription.findOne({}).lean())!.currentPeriodEnd!;
+
+    // Antes de los 5 días: todavía no.
+    let account = await agent.get("/api/v1/billing/account").expect(200);
+    expect(account.body.subscription.renewal).toMatchObject({ available: false, total: PRO_MONTH });
+    expect((await agent.post("/api/v1/billing/renew").send({})).status).toBe(409);
+
+    await goToDaysBeforeEnd(agent, 3);
+    account = await agent.get("/api/v1/billing/account").expect(200);
+    expect(account.body.subscription.renewal.available).toBe(true);
+
+    const renewed = await agent.post("/api/v1/billing/renew").send({}).expect(201);
+    expect(renewed.body.invoice).toMatchObject({ status: "paid", total: PRO_MONTH, periodStart: before.toISOString() });
+    const sub = (await Subscription.findOne({}).lean())!;
+    expect(sub.currentPeriodStart!.toISOString()).toBe(before.toISOString());
+    expect(sub.currentPeriodEnd!.getTime()).toBeGreaterThan(before.getTime());
+    expect(await SubscriptionEvent.findOne({ type: "renewed", "meta.early": true }).lean()).toBeTruthy();
+
+    // El job ya no cobra en la fecha vieja.
+    await goToDaysBeforeEnd(agent, 20);
+    expect(await Invoice.countDocuments({ kind: "renewal" })).toBe(1);
+  });
+
+  it("renovar por adelantado paga también la renovación que iba a fallar", async () => {
+    const agent = await admin();
+    await buy(agent, CARDS.ok);
+    await agent.post("/api/v1/billing/demo/fail-next-renewal").expect(200);
+    await goToDaysBeforeEnd(agent, 1);
+    await agent.post("/api/v1/billing/renew").send({ card: card(CARDS.mastercard) }).expect(201);
+    expect((await Subscription.findOne({}).lean())!).toMatchObject({ forceRenewalFailure: false, paymentMethod: { last4: "4444" } });
+  });
+
+  it("una tarjeta rechazada no cambia nada", async () => {
+    const agent = await admin();
+    await buy(agent, CARDS.ok);
+    const before = (await Subscription.findOne({}).lean())!.currentPeriodEnd!;
+    await goToDaysBeforeEnd(agent, 2);
+    const declined = await agent.post("/api/v1/billing/renew").send({ card: card(CARDS.declined) });
+    expect(declined.status).toBe(402);
+    expect(declined.body.error.code).toBe(PAYMENT_DECLINED);
+    expect((await Subscription.findOne({}).lean())!.currentPeriodEnd!.toISOString()).toBe(before.toISOString());
+  });
+
+  it("sin pago automático: aviso 5 días antes, factura pendiente al vencer y pagarla la reactiva", async () => {
+    const agent = await admin();
+    await buy(agent, CARDS.ok);
+    const off = await agent.put("/api/v1/billing/auto-renew").send({ autoRenew: false }).expect(200);
+    expect(off.body.subscription.autoRenew).toBe(false);
+
+    await goToDaysBeforeEnd(agent, 4);
+    expect(sentMail().some((mail) => mail.subject === "Tu suscripción a Tekzaya vence pronto")).toBe(true);
+
+    const chargesBefore = charges.length;
+    await agent.post("/api/v1/billing/demo/next-renewal").expect(200);
+    // No se intentó cobrar: la factura queda pendiente y la empresa, en el período de gracia.
+    expect(charges.length).toBe(chargesBefore);
+    const open = (await Invoice.findOne({ kind: "renewal" }).lean())!;
+    expect(open).toMatchObject({ status: "open", total: PRO_MONTH });
+    expect(await tenant()).toMatchObject({ status: "past_due" });
+    expect(sentMail().some((mail) => mail.subject === "Tu suscripción a Tekzaya venció")).toBe(true);
+    expect((await agent.post("/api/v1/billing/checkout").send({ planCode: "enterprise", interval: "month" })).status).toBe(409);
+
+    await agent.post(`/api/v1/billing/invoices/FAC-${String(open.number).padStart(4, "0")}/pay`).send({}).expect(200);
+    expect((await tenant()).status).toBe("active");
+    expect((await Invoice.findById(open._id).lean())!.status).toBe("paid");
+  });
+
+  it("con el pago automático activado de nuevo, la renovación se cobra sola", async () => {
+    const agent = await admin();
+    await buy(agent, CARDS.ok);
+    await agent.put("/api/v1/billing/auto-renew").send({ autoRenew: false }).expect(200);
+    await agent.put("/api/v1/billing/auto-renew").send({ autoRenew: true }).expect(200);
+    await agent.post("/api/v1/billing/demo/next-renewal").expect(200);
+    expect(await Invoice.findOne({ kind: "renewal" }).lean()).toMatchObject({ status: "paid" });
+  });
+
+  it("en la prueba gratis no hay pago automático que elegir", async () => {
+    const agent = await admin();
+    expect((await agent.put("/api/v1/billing/auto-renew").send({ autoRenew: false })).status).toBe(409);
+  });
+});

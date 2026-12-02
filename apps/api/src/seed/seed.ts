@@ -54,6 +54,11 @@ interface Company {
   /** En su prueba gratis: es la única que ve los avisos y controles de la demostración. */
   trial?: boolean;
   /**
+   * Su mes termina justo al sembrar y la renovación se rechaza: el job de
+   * facturación (cada hora, al minuto 41) la deja en impago para la demostración.
+   */
+  expiresOnSeed?: boolean;
+  /**
    * Solo estas áreas, para que la empresa quepa en su plan. Las personas de las
    * demás no se crean, salvo los solicitantes, que pasan a la primera.
    */
@@ -61,7 +66,7 @@ interface Company {
 }
 const COMPANIES: Company[] = [
   { slug: "demo", name: "Tekzaya Demo", emailDomain: "tekzaya.com", totalTickets: 100, plan: "enterprise" },
-  { slug: "riot", name: "Riot Games", emailDomain: "riot.com", totalTickets: 60, plan: "pro" },
+  { slug: "riot", name: "Riot Games", emailDomain: "riot.com", totalTickets: 60, plan: "pro", expiresOnSeed: true },
   // Dentro del Básico: 2 áreas, 4 técnicos, 1 administrador y un supervisor por área.
   { slug: "epic", name: "Epic Games", emailDomain: "epicgames.com", totalTickets: 40, plan: "basic", areas: ["IT y Sistemas", "Mantenimiento"] },
   { slug: "beta", name: "Beta Industrial", emailDomain: "beta.com", totalTickets: 40, plan: "basic", trial: true },
@@ -662,7 +667,20 @@ async function main(): Promise<void> {
     // empresa puede quedar por encima de su plan, como tras bajar de plan (§4.4).
     const agents = await runAsTenant(tenant._id, async () => await User.countDocuments(AGENT_FILTER));
     await assignPlan(tenant._id, company.plan, { now, ...(company.trial ? { status: "trialing" as const } : {}) });
-    console.log(`  plan ${company.plan}${company.trial ? " (en prueba)" : ""}, ${agents} técnicos`);
+    if (company.expiresOnSeed) {
+      const periodStart = new Date(now);
+      periodStart.setUTCMonth(periodStart.getUTCMonth() - 1);
+      // Con `await` dentro: una consulta de Mongoose sin esperar corre fuera del contexto de la empresa.
+      await runAsTenant(tenant._id, async () => {
+        await Subscription.updateOne(
+          {},
+          { $set: { currentPeriodStart: periodStart, currentPeriodEnd: now, forceRenewalFailure: true } },
+        );
+      });
+    }
+    console.log(
+      `  plan ${company.plan}${company.trial ? " (en prueba)" : ""}${company.expiresOnSeed ? " (vence hoy, el cobro fallará)" : ""}, ${agents} técnicos`,
+    );
   }
 
   // Referencia para `npm run seed:refresh`, que adelanta las fechas días después.

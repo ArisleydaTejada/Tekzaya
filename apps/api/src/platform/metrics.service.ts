@@ -20,7 +20,7 @@ import { User } from "../models/user.model";
 import { WorkOrder } from "../models/maintenance.models";
 import { entitlementsOf } from "../modules/billing/entitlements";
 import { AGENT_FILTER } from "../modules/billing/usage";
-import { formatInvoiceNumber } from "@tekzaya/shared";
+import { formatInvoiceNumber, UNPAID_INVOICE_STATUSES } from "@tekzaya/shared";
 
 /**
  * Indicadores de la consola (plan SaaS §8.2 y §8.3). El MRR sale del historial
@@ -322,7 +322,7 @@ export async function computeOverview(now = new Date()): Promise<PlatformOvervie
     Plan.find({}).select("code name").lean(),
     Tenant.find({ deletedAt: null }).lean<TenantDoc[]>(),
     snapshotsSince(84, now),
-    Invoice.find({ status: "failed" }).sort({ issuedAt: -1 }).limit(20).lean<(InvoiceDoc & { tenantId: Types.ObjectId })[]>(),
+    Invoice.find({ status: { $in: [...UNPAID_INVOICE_STATUSES] } }).sort({ issuedAt: -1 }).limit(20).lean<(InvoiceDoc & { tenantId: Types.ObjectId })[]>(),
   ]);
   const tenantById = new Map(tenants.map((tenant) => [String(tenant._id), tenant]));
 

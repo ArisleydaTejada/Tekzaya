@@ -1,7 +1,10 @@
 import {
   CARD_BRAND_LABELS,
   formatUsd,
+  DAY_MS,
+  EARLY_RENEWAL_DAYS,
   INVOICE_STATUS_LABELS,
+  isUnpaidInvoice,
   PLAN_CATALOG,
   type BillingAccount,
   type InvoiceView,
@@ -15,10 +18,11 @@ import {
   demoControls,
   invoicePdfUrl,
   resumeSubscription,
+  setAutoRenew,
   type DemoResult,
 } from "../../api/billing";
 import { ME_QUERY_KEY } from "../../auth/AuthContext";
-import { payInvoicePath } from "../../auth/plan";
+import { payInvoicePath, RENEW_PATH } from "../../auth/plan";
 import { ActionButton } from "../../components/ActionButton";
 import { INPUT_CLASS } from "../../components/AuthCard";
 import { AlertIcon, CardIcon, ClockIcon, DownloadIcon } from "../../components/icons";
@@ -49,7 +53,7 @@ const PRIMARY =
 
 /** Lo que el administrador tiene que resolver: una factura impaga o una prueba que terminó. */
 export function PendingPayment({ account }: { account: BillingAccount }) {
-  const failed = account.invoices.find((invoice) => invoice.status === "failed");
+  const failed = account.invoices.find((invoice) => isUnpaidInvoice(invoice.status));
   const { state, subscription } = account;
 
   if (failed) {
@@ -68,10 +72,13 @@ export function PendingPayment({ account }: { account: BillingAccount }) {
           <AlertIcon className="mt-0.5 h-5 w-5 shrink-0 text-red" aria-hidden="true" />
           <div>
             <h2 className="font-display text-base font-semibold text-[var(--content-ink)]">
-              La factura {failed.number} por {formatUsd(failed.total)} no se pudo cobrar
+              {failed.status === "open"
+                ? `Tu suscripción venció: la factura ${failed.number} por ${formatUsd(failed.total)} está pendiente`
+                : `La factura ${failed.number} por ${formatUsd(failed.total)} no se pudo cobrar`}
             </h2>
             <p className="mt-1 text-sm text-[var(--content-ink)]">
               {failed.failureReason ? `${failed.failureReason}. ` : ""}
+              {failed.status === "open" ? "El pago automático está desactivado. " : ""}
               {consequence}
             </p>
           </div>
@@ -115,7 +122,26 @@ export function PendingPayment({ account }: { account: BillingAccount }) {
   return null;
 }
 
-/** Tarjeta guardada, saldo a favor y cancelar o reactivar. */
+/** Días de calendario entre el reloj de facturación y el vencimiento; 0 es hoy. */
+function daysUntil(iso: string, nowIso: string): number {
+  const startOfDay = (value: string) => {
+    const date = new Date(value);
+
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  };
+
+  return Math.round((startOfDay(iso) - startOfDay(nowIso)) / DAY_MS);
+}
+
+function dueLabel(days: number): string {
+  if (days <= 0) return "Hoy";
+
+  if (days === 1) return "Mañana";
+
+  return `En ${days} días`;
+}
+
+/** Tarjeta guardada, saldo a favor, pago automático, renovar por adelantado y cancelar o reactivar. */
 export function SubscriptionSection({ account }: { account: BillingAccount }) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -141,7 +167,20 @@ export function SubscriptionSection({ account }: { account: BillingAccount }) {
     onError: (cause) => setError(cause.message),
   });
 
+  const autoRenew = useMutation({
+    mutationFn: (value: boolean) => setAutoRenew({ autoRenew: value }),
+    onSuccess: (data, value) => {
+      setError(null);
+      queryClient.setQueryData(["billing", "account"], data);
+      notify(value ? "Pago automático activado" : "Pago automático desactivado: tendrás que pagar cada período", CardIcon);
+    },
+    onError: (cause) => setError(cause.message),
+  });
+
   if (!sub || sub.status !== "active") return null;
+
+  const renewal = sub.renewal;
+  const dueIn = sub.currentPeriodEnd ? daysUntil(sub.currentPeriodEnd, account.state.now) : null;
 
   return (
     <section aria-labelledby="suscripcion" className={SECTION}>
@@ -159,11 +198,64 @@ export function SubscriptionSection({ account }: { account: BillingAccount }) {
         </div>
         {sub.currentPeriodEnd && (
           <div>
-            <dt className="text-xs text-[var(--content-ink-dim)]">{sub.cancelAtPeriodEnd ? "Termina el" : "Próximo cobro"}</dt>
-            <dd className="font-medium text-[var(--content-ink)]">{formatDate(sub.currentPeriodEnd)}</dd>
+            <dt className="text-xs text-[var(--content-ink-dim)]">
+              {sub.cancelAtPeriodEnd ? "Termina el" : sub.autoRenew ? "Próximo cobro" : "Vence el"}
+            </dt>
+            <dd className="font-medium text-[var(--content-ink)]">
+              {formatDate(sub.currentPeriodEnd)}
+              {!sub.cancelAtPeriodEnd && dueIn !== null && dueIn <= EARLY_RENEWAL_DAYS && (
+                <span className="ml-2 rounded-full bg-amber/15 px-2 py-0.5 text-xs font-semibold text-amber">{dueLabel(dueIn)}</span>
+              )}
+            </dd>
           </div>
         )}
       </dl>
+
+      {!sub.cancelAtPeriodEnd && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--content-border)] p-3">
+          <div className="min-w-0">
+            <p id="pago-automatico" className="text-sm font-medium text-[var(--content-ink)]">
+              Pago automático
+            </p>
+            <p className="text-xs text-[var(--content-ink-dim)]">
+              {sub.autoRenew
+                ? "Al vencer, se cobra solo a tu tarjeta guardada."
+                : "No se cobra solo: desde 5 días antes del vencimiento puedes renovar, y te avisamos por correo."}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={sub.autoRenew}
+            aria-labelledby="pago-automatico"
+            disabled={autoRenew.isPending}
+            onClick={() => autoRenew.mutate(!sub.autoRenew)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${
+              sub.autoRenew ? "bg-accent" : "bg-[var(--content-border)]"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${sub.autoRenew ? "translate-x-5" : "translate-x-0.5"}`}
+            />
+          </button>
+        </div>
+      )}
+
+      {renewal && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-[var(--content-ink-dim)]">
+            {renewal.available
+              ? `Puedes pagar ya el próximo período (${formatUsd(renewal.total)}): se suma desde el ${formatDate(renewal.periodStart)}, sin perder días.`
+              : `Podrás renovar por adelantado desde el ${formatDate(renewal.opensAt)}.`}
+          </p>
+          {renewal.available && (
+            <Link to={RENEW_PATH} className={PRIMARY}>
+              Renovar ahora
+            </Link>
+          )}
+        </div>
+      )}
       {account.downgradeGraceUntil && (
         <p role="note" className="mt-3 rounded-lg border border-amber/40 bg-amber/10 px-3 py-2 text-sm text-[var(--content-ink)]">
           Hasta el {formatDate(account.downgradeGraceUntil)} se mantienen los límites de tu plan anterior para que te ajustes. Si
@@ -248,7 +340,11 @@ export function InvoicesSection({ invoices, demoMode }: { invoices: InvoiceView[
                   <td className="px-4 py-2.5">
                     <span
                       className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                        invoice.status === "failed" ? "bg-red/15 text-red" : "bg-green/15 text-green"
+                        invoice.status === "failed"
+                          ? "bg-red/15 text-red"
+                          : invoice.status === "open"
+                            ? "bg-amber/15 text-amber"
+                            : "bg-green/15 text-green"
                       }`}
                     >
                       {INVOICE_STATUS_LABELS[invoice.status]}
@@ -256,7 +352,7 @@ export function InvoicesSection({ invoices, demoMode }: { invoices: InvoiceView[
                   </td>
                   <td className="px-4 py-2.5">
                     <div className="flex justify-end gap-2">
-                      {invoice.status === "failed" && <Link to={payInvoicePath(invoice.number)} className="text-xs font-semibold text-accent-ink hover:underline">Pagar</Link>}
+                      {isUnpaidInvoice(invoice.status) && <Link to={payInvoicePath(invoice.number)} className="text-xs font-semibold text-accent-ink hover:underline">Pagar</Link>}
                       <a
                         href={invoicePdfUrl(invoice.number)}
                         target="_blank"
@@ -304,7 +400,7 @@ export function DemoControlsSection({ account }: { account: BillingAccount }) {
   });
 
   const sub = account.subscription;
-  const failed = account.invoices.find((invoice) => invoice.status === "failed");
+  const failed = account.invoices.find((invoice) => isUnpaidInvoice(invoice.status));
 
   return (
     <section aria-labelledby="demo" className="rounded-2xl border border-dashed border-[var(--content-border)] p-5">

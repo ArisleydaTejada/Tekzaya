@@ -32,3 +32,6 @@ export function payPlanPath(plan: PlanCode, interval: BillingInterval): string {
 export function payInvoicePath(number: string): string {
   return `${PAY_PATH}?${new URLSearchParams({ factura: number }).toString()}`;
 }
+
+/** Pagar el próximo período antes de que venza. */
+export const RENEW_PATH = `${PAY_PATH}?renovar=1`;

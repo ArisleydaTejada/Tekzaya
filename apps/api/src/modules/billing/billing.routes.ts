@@ -1,6 +1,10 @@
 import {
   advanceClockInput,
+  autoRenewInput,
   checkoutInput,
+  renewInput,
+  type AutoRenewInput,
+  type RenewInput,
   payInvoiceInput,
   PLAN_CODES,
   quoteInput,
@@ -28,7 +32,9 @@ import {
   parseInvoiceNumber,
   payInvoice,
   quote,
+  renewEarly,
   resumeSubscription,
+  setAutoRenew,
   toInvoiceView,
 } from "./payments.service";
 import { currentSubscription } from "./subscription.service";
@@ -73,6 +79,16 @@ router.post("/billing/checkout", requireAdmin, validateBody(checkoutInput), asyn
 
 router.post("/billing/invoices/:number/pay", requireAdmin, validateBody(payInvoiceInput), async (req, res) => {
   res.json({ invoice: await payInvoice(String(req.params.number), (req.body as PayInvoiceInput).card) });
+});
+
+/** Pagar el próximo período desde 5 días antes del vencimiento. */
+router.post("/billing/renew", requireAdmin, validateBody(renewInput), async (req, res) => {
+  res.status(201).json({ invoice: await renewEarly((req.body as RenewInput).card) });
+});
+
+router.put("/billing/auto-renew", requireAdmin, validateBody(autoRenewInput), async (req, res) => {
+  await setAutoRenew((req.body as AutoRenewInput).autoRenew);
+  res.json(await accountView());
 });
 
 router.post("/billing/cancel", requireAdmin, async (_req, res) => {

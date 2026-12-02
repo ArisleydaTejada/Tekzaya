@@ -3,6 +3,7 @@ import {
   formatUsd,
   GB,
   INVOICE_STATUS_LABELS,
+  isUnpaidInvoice,
   BILLING_INTERVALS,
   PLAN_CODES,
   SUBSCRIPTION_EVENT_LABELS,
@@ -267,7 +268,7 @@ function InvoicesCard({ data }: { data: TenantDetail }) {
                 {invoice.failureReason && <span className="block text-xs text-[var(--content-ink-dim)]">{invoice.failureReason}</span>}
               </Td>
               <Td className="text-right">
-                {can && invoice.status === "failed" && (
+                {can && isUnpaidInvoice(invoice.status) && (
                   <button type="button" className={SECONDARY} disabled={markPaid.isPending} onClick={() => markPaid.mutate(invoice.number)}>
                     Marcar como pagada
                   </button>
