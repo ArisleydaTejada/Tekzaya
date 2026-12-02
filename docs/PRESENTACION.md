@@ -13,7 +13,8 @@ Tiene **dos módulos en una sola herramienta**: el de **tickets** (soporte) y el
 **Roles:**
 - **Empleado**: crea tickets y ve los suyos.
 - **Supervisor de área**: ve y asigna los tickets de su área, y sus estadísticas.
-- **Supervisor de RRHH** (acceso global de lectura) y **Administrador**: ven todas las áreas; el admin además configura el sistema y los usuarios.
+- **Supervisor de RRHH** (acceso global de lectura): supervisa su propia área y ve las estadísticas y reportes de todas, en solo lectura. No lee los tickets de otras áreas, por privacidad: sus conversaciones pueden tener datos personales.
+- **Administrador**: ve todas las áreas, incluidos sus tickets, y además configura el sistema y los usuarios.
 
 En el código no hay un rol por cada caso: hay dos roles base (`employee`, `admin`) más **banderas** (`isAreaSupervisor`, `hasGlobalReadAccess`). Así se combinan sin multiplicar roles.
 

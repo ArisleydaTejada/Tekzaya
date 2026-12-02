@@ -7,12 +7,15 @@ import {
   isSettledStatus,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_ATTACHMENT_BYTES,
+  PRIORITIES,
+  PRIORITY_LABEL,
   TICKET_STATUS_LABEL,
   WORK_ORDER_TYPE_LABEL,
   type Area,
   type Attachment,
   type DuplicateCandidate,
   type MessageView,
+  type Priority,
   type TicketDetail,
   type TicketStatus,
   TICKET_STATUSES,
@@ -236,6 +239,8 @@ export default function TicketDetailPage() {
   const [assignOpen, setAssignOpen] = useState(false);
   const [resolveOpen, setResolveOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  // La prioridad elegida en el desplegable, a la espera del motivo.
+  const [nextPriority, setNextPriority] = useState<Priority | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);
   const [workOrderOpen, setWorkOrderOpen] = useState(false);
@@ -578,7 +583,29 @@ export default function TicketDetailPage() {
                     Sin clasificar
                   </span>
                 )}
-                <PriorityBadge priority={ticket.priority} />
+                {/* Quien puede cambiarla (supervisor del área o administrador) la elige aquí;
+                    el cambio pide un motivo y recalcula el SLA. El resto solo la ve. */}
+                {permissions.changePriority ? (
+                  <select
+                    aria-label="Prioridad del ticket"
+                    title="Cambiar la prioridad: se pide un motivo y el plazo se recalcula"
+                    value={ticket.priority}
+                    onChange={(event) => {
+                      const next = oneOf(PRIORITIES, event.target.value);
+
+                      if (next && next !== ticket.priority) setNextPriority(next);
+                    }}
+                    className="rounded-lg border border-[var(--field-border)] bg-[var(--content-surface)] px-2 py-1 text-xs font-medium text-[var(--content-ink)]"
+                  >
+                    {PRIORITIES.map((value) => (
+                      <option key={value} value={value}>
+                        Prioridad: {PRIORITY_LABEL[value]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <PriorityBadge priority={ticket.priority} />
+                )}
                 {/* Lo que hizo la IA queda a la vista del equipo: el área la eligió ella y con
                     qué seguridad. Solo si la persona la mantuvo; si la cambió, ya no es su elección. */}
                 {isAgentView &&
@@ -1023,6 +1050,14 @@ export default function TicketDetailPage() {
         onDone={refresh}
       />
 
+      <PriorityModal
+        key={nextPriority ?? "cerrado"}
+        ticket={ticket}
+        priority={nextPriority}
+        onClose={() => setNextPriority(null)}
+        onDone={refresh}
+      />
+
       <MergeModal
         open={mergeOpen}
         onClose={() => setMergeOpen(false)}
@@ -1249,7 +1284,7 @@ function describeEvent(event: MessageView["systemEvent"]): string {
     case "status_changed":
       return `Estado: ${label(event.from)} → ${label(event.to)}${event.reason ? ` · ${event.reason}` : ""}`;
     case "priority_changed":
-      return `Prioridad cambiada a ${event.to}${event.reason ? ` · ${event.reason}` : ""}`;
+      return `Prioridad: ${priorityLabel(event.from)} → ${priorityLabel(event.to)}${event.reason ? ` · ${event.reason}` : ""}`;
     case "category_changed":
       return `Categoría: ${event.to}`;
     case "assignees_changed":
@@ -1896,6 +1931,94 @@ function AssignModal({
           responsable: puede que nadie atienda el ticket hasta su regreso.
         </p>
       )}
+    </Modal>
+  );
+}
+
+/** "urgent" → "Urgente"; lo que no sea una prioridad conocida se muestra tal cual. */
+function priorityLabel(value?: string): string {
+  const known = oneOf(PRIORITIES, value ?? "");
+
+  return known ? PRIORITY_LABEL[known] : (value ?? "");
+}
+
+/**
+ * Cambiar la prioridad pide un motivo (queda en el historial) y recalcula el
+ * plazo del SLA con la política de la prioridad nueva. Cancelar no cambia nada.
+ */
+function PriorityModal({
+  ticket,
+  priority,
+  onClose,
+  onDone,
+}: {
+  ticket: TicketDetail;
+  priority: Priority | null;
+  onClose: () => void;
+  onDone: () => Promise<void>;
+}) {
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const change = useMutation({
+    mutationFn: (next: Priority) => updateTicket(ticket.id, { priority: next, reason: reason.trim() }),
+    onSuccess: async () => {
+      await onDone();
+      onClose();
+    },
+    onError: (cause) => setError(cause.message),
+  });
+
+  const valid = reason.trim().length >= 3;
+
+  return (
+    <Modal
+      open={priority !== null}
+      onClose={onClose}
+      title="Cambiar la prioridad"
+      footer={
+        <>
+          <button
+            onClick={onClose}
+            className="rounded-lg px-3 py-2 text-sm text-[var(--content-ink-dim)] hover:bg-[var(--content-bg)]"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={() => priority && change.mutate(priority)}
+            disabled={!valid || change.isPending}
+            className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            Cambiar a {priority ? PRIORITY_LABEL[priority] : ""}
+          </button>
+        </>
+      }
+    >
+      {error && <p className="mb-2 text-sm text-red">{error}</p>}
+
+      <p className="mb-3 text-sm text-[var(--content-ink)]">
+        De <strong>{PRIORITY_LABEL[ticket.priority]}</strong> a <strong>{priority ? PRIORITY_LABEL[priority] : ""}</strong>.
+      </p>
+
+      <label htmlFor="priority-reason" className="mb-1.5 block text-xs font-medium text-[var(--content-ink-dim)]">
+        Motivo (obligatorio)
+      </label>
+      <input
+        id="priority-reason"
+        autoFocus
+        value={reason}
+        maxLength={280}
+        onChange={(event) => setReason(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && valid && priority) change.mutate(priority);
+        }}
+        placeholder="Ej. Afecta a todo el piso"
+        className="w-full rounded-lg border border-[var(--field-border)] bg-[var(--content-bg)] px-3 py-2 text-sm text-[var(--content-ink)] outline-none focus:border-accent"
+      />
+
+      <p className="mt-3 text-xs text-[var(--content-ink-dim)]">
+        El motivo queda en el historial del ticket. El plazo del SLA se recalcula con los tiempos de la nueva prioridad.
+      </p>
     </Modal>
   );
 }

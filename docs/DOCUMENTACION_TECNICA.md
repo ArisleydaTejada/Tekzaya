@@ -525,7 +525,7 @@ El rol base es **empleado**, **solicitante** o **administrador**. A eso se le su
 | Solicitante | `role: requester` | Crear tickets y seguir los suyos. Pertenece a un área sin atenderla; no admite ninguna bandera |
 | Empleado | `role: employee` | Crear tickets, ver los suyos y trabajar los de su área |
 | Supervisor de área | empleado + `isAreaSupervisor` | Todo lo de su área: asignar, transferir, cancelar, reportes del área |
-| Supervisor de RRHH | empleado + `hasGlobalReadAccess` | Leer tickets y reportes de todas las áreas |
+| Supervisor de RRHH | empleado + `hasGlobalReadAccess` | Lo de un supervisor en su propia área, más estadísticas y reportes de todas las áreas en solo lectura. No lee los tickets de otras áreas: sus conversaciones pueden tener datos personales (supuesto 3 de la especificación, §18) |
 | Administrador | `role: admin` | Todo dentro de su empresa, más usuarios, áreas, configuración, IA y facturación |
 | Operador de plataforma | `platform_users` | Ver todas las empresas desde la consola. Nunca es usuario de una empresa |
 
