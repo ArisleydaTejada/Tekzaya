@@ -14,7 +14,7 @@ import { todayKey } from "../assets/asset.view";
 import { failureWindowStart } from "../maintenance/alerts";
 import { getSettings } from "../settings/settings.service";
 import type { LeanWorkOrder } from "../workOrders/workOrder.access";
-import { cacheKey, remember } from "./ai.cache";
+import { cacheKey, peek, remember } from "./ai.cache";
 import { aiProvider } from "./ai.provider";
 
 /**
@@ -30,7 +30,12 @@ import { aiProvider } from "./ai.provider";
 const DAY_MS = 86_400_000;
 /** La explicación solo cambia si cambia el historial, que entra en la clave. */
 const ADVICE_TTL_MS = 6 * 3_600_000;
-const ESTIMATE_TTL_MS = 3_600_000;
+/**
+ * Un día: quien cierra la orden y vuelve más tarde ve la misma estimación sin
+ * gastar cuota. No queda vieja: la clave cambia si cambia la falla o si termina
+ * otra reparación del mismo tipo de equipo.
+ */
+const ESTIMATE_TTL_MS = 24 * 3_600_000;
 /** Reparaciones que se le muestran a la IA para elegir; las más recientes. */
 const ESTIMATE_POOL = 40;
 /** Las reparaciones de hace más de dos años ya no dicen cuánto cuesta hoy. */
@@ -149,20 +154,20 @@ export async function replacementAdvice(asset: LeanAsset, now = new Date()): Pro
 
 // ── Estimación del costo de una reparación ────────────────────
 
+/** Lo que hace falta para preguntarle a la IA, o la respuesta si no hace falta preguntar. */
+interface EstimateInputs {
+  pool: LeanWorkOrder[];
+  assetName: Map<string, string>;
+  list: string;
+  key: string;
+}
+
 /**
- * El rango sale del historial: mediana y percentiles 25–75 del costo de las
- * correctivas completadas que la IA juzga parecidas a la falla descrita. La IA
- * solo responde con números de la lista, así que no puede inventar órdenes, y
- * con menos de tres casos no hay estimación.
- *
  * Los candidatos son reparaciones del mismo tipo de equipo en el área de la
  * orden: quien la mira puede abrir cada caso, y el costo de reparar una impresora
- * no dice nada del de un aire acondicionado.
+ * no dice nada del de un aire acondicionado. Nada de esto llama a la IA.
  */
-export async function repairEstimate(order: LeanWorkOrder, now = new Date()): Promise<RepairEstimateResponse> {
-  if (!(await usable("repairEstimate"))) return { estimate: null, reason: null };
-  const settings = await getSettings();
-
+async function estimateInputs(order: LeanWorkOrder, now: Date): Promise<EstimateInputs | RepairEstimateResponse> {
   const asset = await Asset.findById(order.assetId).select("type").lean();
   if (!asset) return { estimate: null, reason: "not_enough_history" };
   const sameType = await Asset.find({ type: asset.type }).select("_id name").lean();
@@ -192,6 +197,8 @@ export async function repairEstimate(order: LeanWorkOrder, now = new Date()): Pr
     )
     .join("\n");
 
+  // La clave cambia si cambia la falla o si termina otra reparación del tipo:
+  // entonces la estimación guardada ya no vale y se vuelve a preguntar.
   const key = cacheKey(
     "repair-estimate",
     String(order._id),
@@ -199,24 +206,13 @@ export async function repairEstimate(order: LeanWorkOrder, now = new Date()): Pr
     order.description ?? "",
     pool.map((item) => String(item._id)).join(","),
   );
-  const chosen = await remember(key, ESTIMATE_TTL_MS, async () => {
-    const result = await aiProvider().json({
-      instruction:
-        "Ayudas a estimar el costo de reparar un equipo. Te doy una falla nueva y una lista " +
-        "numerada de reparaciones ya terminadas de equipos del mismo tipo:\n" +
-        `${list}\n\n` +
-        "Devuelve JSON con {similar}: la lista de números de las reparaciones que tratan el MISMO " +
-        "problema que la falla nueva (misma pieza o mismo síntoma), de la más parecida a la menos. " +
-        "No incluyas las que solo comparten el tipo de equipo. Si ninguna se parece, devuelve una lista vacía.",
-      data: `Falla nueva: ${order.title}\n${clip(order.description, 1000)}`,
-      schema: z.object({ similar: z.array(z.number().int().min(1).max(pool.length)).max(pool.length) }),
-      maxOutputTokens: 200,
-    });
-    return result ? [...new Set(result.similar)] : null;
-  });
+  return { pool, assetName, list, key };
+}
 
+/** El rango con lo que costaron de verdad las reparaciones que la IA eligió. */
+async function estimateFrom(chosen: number[] | null, inputs: EstimateInputs): Promise<RepairEstimateResponse> {
   if (!chosen) return { estimate: null, reason: "no_answer" };
-  const cases = chosen.map((number) => pool[number - 1]!);
+  const cases = chosen.map((number) => inputs.pool[number - 1]!);
   const range = costRange(cases.map((item) => item.costTotal));
   if (!range) return { estimate: null, reason: "not_enough_similar" };
 
@@ -227,13 +223,56 @@ export async function repairEstimate(order: LeanWorkOrder, now = new Date()): Pr
         id: String(item._id),
         number: item.number,
         title: item.title,
-        assetName: assetName.get(String(item.assetId)) ?? "",
+        assetName: inputs.assetName.get(String(item.assetId)) ?? "",
         cost: item.costTotal,
         completedAt: item.completedAt!.toISOString(),
       })),
-      poolSize: pool.length,
-      currency: settings.maintenance.currency,
+      poolSize: inputs.pool.length,
+      currency: (await getSettings()).maintenance.currency,
     },
     reason: null,
   };
+}
+
+/**
+ * El rango sale del historial: mediana y percentiles 25–75 del costo de las
+ * correctivas completadas que la IA juzga parecidas a la falla descrita. La IA
+ * solo responde con números de la lista, así que no puede inventar órdenes, y
+ * con menos de tres casos no hay estimación.
+ */
+export async function repairEstimate(order: LeanWorkOrder, now = new Date()): Promise<RepairEstimateResponse> {
+  if (!(await usable("repairEstimate"))) return { estimate: null, reason: null };
+  const inputs = await estimateInputs(order, now);
+  if (!("key" in inputs)) return inputs;
+
+  const chosen = await remember(inputs.key, ESTIMATE_TTL_MS, async () => {
+    const result = await aiProvider().json({
+      instruction:
+        "Ayudas a estimar el costo de reparar un equipo. Te doy una falla nueva y una lista " +
+        "numerada de reparaciones ya terminadas de equipos del mismo tipo:\n" +
+        `${inputs.list}\n\n` +
+        "Devuelve JSON con {similar}: la lista de números de las reparaciones que tratan el MISMO " +
+        "problema que la falla nueva (misma pieza o mismo síntoma), de la más parecida a la menos. " +
+        "No incluyas las que solo comparten el tipo de equipo. Si ninguna se parece, devuelve una lista vacía.",
+      data: `Falla nueva: ${order.title}\n${clip(order.description, 1000)}`,
+      schema: z.object({ similar: z.array(z.number().int().min(1).max(inputs.pool.length)).max(inputs.pool.length) }),
+      maxOutputTokens: 200,
+    });
+    return result ? [...new Set(result.similar)] : null;
+  });
+
+  return estimateFrom(chosen, inputs);
+}
+
+/**
+ * La estimación que ya se pidió, sin volver a llamar a la IA: la tarjeta la
+ * muestra al abrir la orden. `null` si nadie la pidió todavía (o si cambió la
+ * falla o el historial y hay que pedirla de nuevo con el botón).
+ */
+export async function cachedRepairEstimate(order: LeanWorkOrder, now = new Date()): Promise<RepairEstimateResponse | null> {
+  if (!(await usable("repairEstimate"))) return null;
+  const inputs = await estimateInputs(order, now);
+  if (!("key" in inputs)) return inputs;
+  const chosen = peek<number[] | null>(inputs.key);
+  return chosen ? estimateFrom(chosen, inputs) : null;
 }

@@ -43,6 +43,8 @@ import { Ticket } from "../models/ticket.model";
 import { User } from "../models/user.model";
 import {
   AREA_LOCATION,
+  ESTIMATE_ASSET,
+  ESTIMATE_HISTORY,
   FAILURE_RATE,
   FAILURES,
   FIXED_ASSETS,
@@ -55,6 +57,7 @@ import {
   REPEATED_FAILURE_ASSET,
   RETIRED_ASSETS,
   type AssetModel,
+  type FailureTemplate,
 } from "./maintenance-catalog";
 import { createRandom } from "./random";
 
@@ -103,6 +106,8 @@ export interface MaintenanceSeedSummary {
   plans: number;
   overduePlans: string[];
   repeatedFailure: { name: string; last90Days: number; repairCost: number; purchaseCost: number };
+  /** La OT pendiente para la estimación del costo y cuántas reparaciones iguales hay detrás. */
+  repairEstimate: { order: string; asset: string; similar: number; minCost: number; maxCost: number } | null;
   /** Tickets con equipo vinculado, y cuántos de ellos abrieron una OT. */
   ticketLinks: { linked: number; withWorkOrder: number };
 }
@@ -473,9 +478,13 @@ export async function seedMaintenance(
       ticket?: { id: Types.ObjectId; title: string; description: string; assigneeId?: Types.ObjectId };
       /** Nada de la OT ocurre después de este instante (el ticket se resolvió antes). */
       deadline?: Date;
+      /** Una falla elegida, en vez de una al azar de su tipo. */
+      template?: FailureTemplate;
+      /** Costo conocido: un repuesto y un servicio externo por este monto (centavos). */
+      repair?: { part: string; serviceCost: number };
     } = {},
   ): SeedWorkOrder {
-    const template = pick(FAILURES[asset.type] ?? FAILURES.laptop!);
+    const template = options.template ?? pick(FAILURES[asset.type] ?? FAILURES.laptop!);
     const area = asset.areaId;
     const available = technicians(area, state !== "completed");
     const ticketOwner = options.ticket?.assigneeId
@@ -572,12 +581,22 @@ export async function seedMaintenance(
     order.statusHistory.push({ status: "completed", at: completedAt, byId: assignee._id });
 
     const fitting = parts.filter((part) => part.fits.includes(asset.type));
-    if (fitting.length && chance(options.expensive ? 0.9 : 0.55)) {
+    if (options.repair) {
+      usePart(order, options.repair.part, 1, startedAt);
+      order.externalCosts.push({
+        _id: new Types.ObjectId(),
+        vendor: VENDORS[asset.type] ?? "Servicio técnico externo",
+        at: completedAt,
+        description: template.notes,
+        pricing: "total",
+        amount: options.repair.serviceCost,
+      });
+    } else if (fitting.length && chance(options.expensive ? 0.9 : 0.55)) {
       const part = pick(fitting);
       usePart(order, part.name, part.unit === "liter" ? randomInt(2, 6) : 1, startedAt);
     }
     const vendorRate = options.expensive ? 1 : asset.type === "vehicle" ? 0.6 : asset.type === "generator" ? 0.4 : 0.1;
-    if (VENDORS[asset.type] && chance(vendorRate)) {
+    if (!options.repair && VENDORS[asset.type] && chance(vendorRate)) {
       const service = { _id: new Types.ObjectId(), vendor: VENDORS[asset.type]!, at: completedAt };
       if (options.expensive) {
         // El reemplazo de la fusora se cotiza cerrado: es el caso de "¿reparar o reemplazar?".
@@ -663,11 +682,34 @@ export async function seedMaintenance(
     orders.push(addCorrective(repeated, createdAt, "completed", { expensive: true }));
   }
 
+  // La estimación del costo (plan A7): reparaciones terminadas de "No enfría" con
+  // costos conocidos y, en otro aire del área, la misma falla pendiente de hoy.
+  // Va después del azar del historial para no mover el resto de la semilla.
+  const noCooling = FAILURES.air_conditioner!.find((failure) => failure.title === "No enfría")!;
+  const estimateAsset = assets.find((asset) => asset.name === ESTIMATE_ASSET);
+  let estimateOrder: SeedWorkOrder | null = null;
+  if (estimateAsset) {
+    for (const past of ESTIMATE_HISTORY) {
+      const asset = assets.find((item) => item.name === past.assetName);
+      if (!asset || asset.retiredAt) continue;
+      const createdAt = worked(new Date(now.getTime() - past.daysAgo * DAY_MS), 60);
+      orders.push(
+        addCorrective(asset, createdAt, "completed", {
+          template: noCooling,
+          repair: { part: "Gas refrigerante R410A", serviceCost: past.serviceCost },
+        }),
+      );
+    }
+    estimateOrder = addCorrective(estimateAsset, new Date(now.getTime() - 2 * 3_600_000), "pending", { template: noCooling });
+    orders.push(estimateOrder);
+  }
+
   // Trabajo en curso hoy: pendientes, asignadas, en progreso y en espera de repuesto.
   const idle = assets.filter(
     (asset) =>
       !asset.retiredAt &&
       asset !== repeated &&
+      asset !== estimateAsset &&
       (busyUntil.get(String(asset._id))?.getTime() ?? 0) < now.getTime() - 3 * DAY_MS,
   );
   const openStates: WorkOrderStatus[] = [
@@ -1274,6 +1316,9 @@ export async function seedMaintenance(
   for (const order of orders) workOrdersByStatus[order.status] = (workOrdersByStatus[order.status] ?? 0) + 1;
   const ninetyDaysAgo = now.getTime() - 90 * DAY_MS;
   const repeatedOrders = orders.filter((order) => order.asset === repeated && order.type === "corrective");
+  const estimateCosts = orders
+    .filter((order) => order.status === "completed" && order.title === noCooling.title && order.externalCosts.some((cost) => cost.description === noCooling.notes))
+    .map((order) => workOrderCost(order).total);
 
   return {
     assets: assetDocs.length,
@@ -1293,6 +1338,16 @@ export async function seedMaintenance(
       repairCost: repeatedOrders.reduce((sum, order) => sum + workOrderCost(order).total, 0),
       purchaseCost: repeated.purchaseCost,
     },
+    repairEstimate:
+      estimateOrder && estimateAsset
+        ? {
+            order: formatWorkOrderNumber(orderNumber.get(String(estimateOrder._id))!),
+            asset: estimateAsset.name,
+            similar: estimateCosts.length,
+            minCost: Math.min(...estimateCosts),
+            maxCost: Math.max(...estimateCosts),
+          }
+        : null,
     ticketLinks: {
       linked: ticketLinks.length,
       withWorkOrder: ticketLinks.filter((link) => link.order).length,
@@ -1321,6 +1376,12 @@ export function printMaintenanceSummary(summary: MaintenanceSeedSummary, lastOrd
     `    Fallas repetidas: ${r.name} · ${r.last90Days} correctivas en 90 días · ` +
       `reparaciones ${usd(r.repairCost)} de ${usd(r.purchaseCost)} de compra`,
   );
+  const { repairEstimate: e } = summary;
+  if (e) {
+    console.log(
+      `    Estimación de reparación: ${e.order} «No enfría» en ${e.asset} · ${e.similar} reparaciones iguales de ${usd(e.minCost)} a ${usd(e.maxCost)}`,
+    );
+  }
   const { ticketLinks: t } = summary;
   if (t.linked) console.log(`    Tickets con equipo vinculado: ${t.linked} · con OT: ${t.withWorkOrder}`);
 }

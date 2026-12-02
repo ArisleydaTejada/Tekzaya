@@ -6,10 +6,10 @@ import {
   type RepairEstimateMiss,
   type WorkOrderDetail,
 } from "@tekzaya/shared";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { aiKeys, estimateRepair, getAiStatus, getReplacementAdvice } from "../api/ai";
+import { aiKeys, estimateRepair, getAiStatus, getCachedRepairEstimate, getReplacementAdvice } from "../api/ai";
 import { formatWhen } from "../lib/format";
 import { SparkleIcon } from "./icons";
 import { Plate } from "./Plate";
@@ -171,16 +171,31 @@ const MISS_TEXT: Record<RepairEstimateMiss, string> = {
 
 /**
  * El rango sale de reparaciones pasadas parecidas, cada una enlazada a su orden.
- * Se pide con un botón: gasta cuota y no siempre hace falta.
+ * Se pide con un botón: gasta cuota y no siempre hace falta. La que ya se pidió
+ * la guarda la API un día, y al abrir la orden se muestra sin volver a pedirla.
  */
 export function RepairEstimateCard({ order }: { order: WorkOrderDetail }) {
   const ai = useAi();
-  const estimate = useMutation({ mutationFn: () => estimateRepair(order.id) });
+  const queryClient = useQueryClient();
   const open = order.status !== "completed" && order.status !== "cancelled";
+  const enabled = Boolean(ai?.configured && ai.enabled.repairEstimate && order.type === "corrective" && open);
 
-  if (!ai?.configured || !ai.enabled.repairEstimate || order.type !== "corrective" || !open) return null;
+  // Leer la guardada no llama a la IA: no gasta cuota.
+  const saved = useQuery({
+    queryKey: aiKeys.estimate(order.id),
+    queryFn: () => getCachedRepairEstimate(order.id),
+    enabled,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
 
-  const result = estimate.data;
+  const estimate = useMutation({
+    mutationFn: () => estimateRepair(order.id),
+    onSuccess: (data) => queryClient.setQueryData(aiKeys.estimate(order.id), data),
+  });
+
+  if (!enabled) return null;
+
+  const result = estimate.data ?? saved.data ?? undefined;
   const money = (cents: number) => formatMoney(cents, result?.estimate?.currency ?? order.currency);
 
   return (

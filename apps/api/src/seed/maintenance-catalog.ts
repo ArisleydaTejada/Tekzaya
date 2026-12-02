@@ -107,6 +107,22 @@ export const RETIRED_ASSETS: (FixedAsset & { retiredMonthsAgo: number; reason: s
  */
 export const REPEATED_FAILURE_ASSET = "Impresora multifuncional de Ventas";
 
+/**
+ * La estimación del costo de una reparación, para la demo de IA (A7): una OT
+ * pendiente de "No enfría" en este aire, y reparaciones terminadas de la misma
+ * falla en los otros aires del área, con costos conocidos. La IA elige las
+ * parecidas y el rango sale de esos costos.
+ */
+export const ESTIMATE_ASSET = "Aire acondicionado · Sala de juntas";
+
+export const ESTIMATE_HISTORY: readonly { assetName: string; daysAgo: number; serviceCost: number }[] = [
+  { assetName: "Aire acondicionado · Recepción", daysAgo: 340, serviceCost: 9_500 },
+  { assetName: "Aire acondicionado · Ventas", daysAgo: 300, serviceCost: 12_000 },
+  { assetName: "Aire acondicionado · Comedor", daysAgo: 190, serviceCost: 14_500 },
+  { assetName: "Aire acondicionado · Finanzas", daysAgo: 95, serviceCost: 11_000 },
+  { assetName: "Aire acondicionado · Recepción", daysAgo: 40, serviceCost: 13_000 },
+];
+
 /** Fallas por año, según el tipo de equipo. */
 export const FAILURE_RATE: Record<AssetType, number> = {
   laptop: 1,

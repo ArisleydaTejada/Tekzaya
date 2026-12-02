@@ -79,3 +79,7 @@ export const repairEstimateResponse = z.object({
   reason: repairEstimateMiss.nullable(),
 });
 export type RepairEstimateResponse = z.infer<typeof repairEstimateResponse>;
+
+/** La estimación que ya se pidió, para mostrarla al abrir la orden; `null` si no hay. */
+export const cachedRepairEstimateResponse = z.object({ result: repairEstimateResponse.nullable() });
+export type CachedRepairEstimateResponse = z.infer<typeof cachedRepairEstimateResponse>;

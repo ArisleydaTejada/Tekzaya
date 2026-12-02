@@ -3,6 +3,7 @@ import {
   autocompleteResponse,
   classifyResponse,
   incidentResponse,
+  cachedRepairEstimateResponse,
   repairEstimateResponse,
   replacementAdviceResponse,
   reportDraftResponse,
@@ -25,6 +26,7 @@ export const aiKeys = {
   status: ["ai", "status"] as const,
   summary: (ticketId: string) => ["ai", "summary", ticketId] as const,
   replacement: (assetId: string) => ["ai", "replacement", assetId] as const,
+  estimate: (workOrderId: string) => ["ai", "estimate", workOrderId] as const,
 };
 
 /**
@@ -86,6 +88,11 @@ export async function dismissIncident(ticketId: string): Promise<void> {
 /** `null` si el equipo no es candidato a reemplazo o no hay IA: la tarjeta no se monta. */
 export async function getReplacementAdvice(assetId: string): Promise<ReplacementAdvice | null> {
   return (await apiFetch(`/ai/assets/${assetId}/replacement`, replacementAdviceResponse)).advice;
+}
+
+/** La estimación ya pedida de esta orden, sin gastar cuota; `null` si todavía no se pidió. */
+export async function getCachedRepairEstimate(workOrderId: string): Promise<RepairEstimateResponse | null> {
+  return (await apiFetch(`/ai/work-orders/${workOrderId}/estimate`, cachedRepairEstimateResponse)).result;
 }
 
 export function estimateRepair(workOrderId: string): Promise<RepairEstimateResponse> {

@@ -296,6 +296,30 @@ describe("estimación del costo de una reparación (plan A7)", () => {
     expect(stub.requests).toHaveLength(1);
   });
 
+  it("al volver a abrir la orden se ve la estimación guardada, sin gastar cuota", async () => {
+    const { open } = await history();
+    const stub = useStub({ json: { similar: [1, 2, 5] } });
+    const agent = await loginAs(fixture.users.agentIt.email);
+    const saved = () => agent.get(`/api/v1/ai/work-orders/${String(open._id)}/estimate`).expect(200);
+
+    // Nadie la pidió: no hay nada guardado, y leer no llama a la IA.
+    expect((await saved()).body).toEqual({ result: null });
+    expect(stub.requests).toHaveLength(0);
+
+    const asked = await agent.post(`/api/v1/ai/work-orders/${String(open._id)}/estimate`).expect(200);
+    const again = await saved();
+    expect(again.body.result).toEqual(asked.body);
+    // Otra persona que abre la misma orden también la ve.
+    const other = await (await loginAs(fixture.users.supIt.email)).get(`/api/v1/ai/work-orders/${String(open._id)}/estimate`).expect(200);
+    expect(other.body.result).toEqual(asked.body);
+    expect(stub.requests).toHaveLength(1);
+
+    // Si termina otra reparación del tipo, la guardada ya no vale: hay que pedirla de nuevo.
+    const printer = await Asset.findOne({ name: "Impresora de Ventas" }).lean();
+    await seedOrders(printer!._id, [{ daysAgo: 1, cost: 7_000, title: "Atasco de papel" }]);
+    expect((await saved()).body).toEqual({ result: null });
+  });
+
   it("con menos de tres casos parecidos no se muestra estimación", async () => {
     const { open } = await history();
     useStub({ json: { similar: [1, 3] } });

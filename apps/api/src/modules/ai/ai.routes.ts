@@ -24,7 +24,7 @@ import {
   type LeanTicket,
 } from "../tickets/ticket.access";
 import { loadVisibleWorkOrder } from "../workOrders/workOrder.access";
-import { repairEstimate, replacementAdvice } from "./ai.maintenance";
+import { cachedRepairEstimate, repairEstimate, replacementAdvice } from "./ai.maintenance";
 import { draftReport } from "./ai.reports";
 import {
   aiStatus,
@@ -179,6 +179,16 @@ router.get("/ai/assets/:id/replacement", async (req, res) => {
  * Lo pide el botón «Estimar costo» de una correctiva abierta: la que ya terminó
  * tiene su costo real, y un preventivo no es una reparación.
  */
+/**
+ * La estimación ya pedida, sin llamar a la IA: la tarjeta la muestra al abrir la
+ * orden, aunque se haya cerrado la ventana. No gasta cuota ni cuenta en el límite.
+ */
+router.get("/ai/work-orders/:id/estimate", async (req, res) => {
+  const order = await loadVisibleWorkOrder(routeParam(req.params["id"]), res.locals.actor);
+  const open = order.type === "corrective" && !(FINAL_WORK_ORDER_STATUSES as readonly string[]).includes(order.status);
+  res.json({ result: open ? await cachedRepairEstimate(order) : null });
+});
+
 router.post("/ai/work-orders/:id/estimate", async (req, res) => {
   const actor = res.locals.actor;
   const order = await loadVisibleWorkOrder(routeParam(req.params["id"]), actor);

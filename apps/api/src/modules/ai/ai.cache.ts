@@ -45,6 +45,15 @@ export async function remember<T>(
   return value;
 }
 
+/**
+ * Lo guardado, sin producir nada: para mostrar una respuesta que ya se pagó.
+ * `undefined` si no hay o ya venció; un `null` guardado se devuelve tal cual.
+ */
+export function peek<T>(key: string): T | undefined {
+  const hit = store.get(key);
+  return hit && hit.expiresAt > Date.now() ? (hit.value as T) : undefined;
+}
+
 export function forget(key: string): void {
   store.delete(key);
 }
