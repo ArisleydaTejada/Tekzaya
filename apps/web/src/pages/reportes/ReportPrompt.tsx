@@ -11,8 +11,13 @@ const MISS_MESSAGE: Record<ReportDraftMiss, string> = {
   too_fast:
     "Espera unos segundos antes de volver a pedirlo.",
   not_understood:
-    "La IA no encontró gráficas para eso. Prueba a nombrar qué contar y de qué período, por ejemplo «tickets resueltos por prioridad este mes».",
+    "No encontré gráficas para eso. Cuéntame qué quieres ver y de cuándo, por ejemplo «cuántos tickets resolvimos este mes por prioridad».",
+  off_topic:
+    "Solo puedo ayudarte a armar reportes con los datos de Tekzaya. Prueba con algo como «cómo vamos este mes» o «quién resolvió más tickets».",
 };
+
+/** Lo último que se habló: lo que escribió la persona y lo que contestó la IA. */
+type Exchange = { asked: string; answer: string; isWarning: boolean };
 
 export function ReportPrompt({
   onDraft,
@@ -20,29 +25,40 @@ export function ReportPrompt({
   onDraft: (draft: ReportDraft) => void;
 }) {
   const [prompt, setPrompt] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
+  const [exchange, setExchange] = useState<Exchange | null>(null);
   const [isOpen, setIsOpen] = useState(false);
 
   const mutation = useMutation({
     mutationFn: draftReportWithAi,
-    onSuccess: (result) => {
+    onSuccess: (result, asked) => {
       if (!result.draft) {
-        setMessage(MISS_MESSAGE[result.reason ?? "not_understood"]);
+        const reason = result.reason ?? "not_understood";
+        // Lo que no depende del modelo (sin IA, con prisa) se avisa; lo que contesta, se conversa.
+        const isWarning = reason === "unavailable" || reason === "too_fast";
+        setExchange({ asked, answer: result.message ?? MISS_MESSAGE[reason], isWarning });
+
+        if (!isWarning) setPrompt("");
 
         return;
       }
 
-      setMessage(null);
+      setExchange(null);
       onDraft(result.draft);
       setIsOpen(false);
       setPrompt("");
     },
-    onError: (cause: Error) =>
-      setMessage(cause.message || "No se pudo consultar a la IA"),
+    onError: (cause: Error, asked) =>
+      setExchange({ asked, answer: cause.message || "No se pudo consultar a la IA", isWarning: true }),
   });
 
   const text = prompt.trim();
-  const ready = text.length >= 8;
+  const ready = text.length >= 2;
+
+  const submit = () => {
+    if (!ready || mutation.isPending) return;
+
+    mutation.mutate(text);
+  };
 
   return (
     <div className="no-print fixed bottom-5 right-5 z-[9999]">
@@ -85,25 +101,38 @@ export function ReportPrompt({
 
           <div className="space-y-3 p-4">
             <div className="rounded-xl bg-accent/10 p-3 text-sm text-[var(--content-ink)]">
-              ¡Hola! 👋 Describe el reporte que necesitas y te ayudaré a
-              construirlo utilizando los datos de Tekzaya.
+              ¡Hola! 👋 Cuéntame con tus palabras qué quieres ver y te armo
+              el reporte con los datos de Tekzaya.
             </div>
+
+            {exchange && (
+              <div className="space-y-2" aria-live="polite">
+                <p className="ml-8 rounded-xl bg-[var(--field-border)]/40 p-3 text-sm text-[var(--content-ink)]">
+                  {exchange.asked}
+                </p>
+                <p
+                  className={
+                    exchange.isWarning
+                      ? "mr-8 rounded-xl bg-amber/10 p-3 text-sm text-amber"
+                      : "mr-8 rounded-xl bg-accent/10 p-3 text-sm text-[var(--content-ink)]"
+                  }
+                >
+                  {exchange.answer}
+                </p>
+              </div>
+            )}
 
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-
-                if (!ready || mutation.isPending) return;
-
-                setMessage(null);
-                mutation.mutate(text);
+                submit();
               }}
             >
               <label
                 htmlFor="report-prompt"
                 className="mb-2 block text-xs font-semibold text-[var(--content-ink)]"
               >
-                ¿Qué reporte deseas crear?
+                ¿Qué quieres ver?
               </label>
 
               <textarea
@@ -112,15 +141,16 @@ export function ReportPrompt({
                 maxLength={500}
                 rows={3}
                 onChange={(event) => setPrompt(event.target.value)}
-                placeholder="Ej.: tickets creados y resueltos durante marzo..."
+                onKeyDown={(event) => {
+                  // Enter envía, como en un chat; Mayús+Enter baja de línea.
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    submit();
+                  }
+                }}
+                placeholder="Ej.: ¿cómo vamos este mes? o quién resolvió más en marzo"
                 className="w-full resize-none rounded-xl border border-[var(--field-border)] bg-[var(--content-surface)] p-3 text-sm text-[var(--content-ink)] placeholder:text-[var(--content-ink-dim)] focus:border-accent focus:outline-none"
               />
-
-              {message && (
-                <p className="mt-2 text-xs text-amber" aria-live="polite">
-                  {message}
-                </p>
-              )}
 
               <button
                 type="submit"

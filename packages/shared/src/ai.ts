@@ -117,7 +117,7 @@ export type IncidentResponse = z.infer<typeof incidentResponse>;
 
 /** Lo que la persona escribe: "tickets creados e incidentes de marzo". */
 export const reportDraftInput = z.object({
-  prompt: z.string().trim().min(8, "Describe un poco más el reporte").max(500),
+  prompt: z.string().trim().min(2, "Escribe qué reporte necesitas").max(500),
 });
 export type ReportDraftInput = z.infer<typeof reportDraftInput>;
 
@@ -137,14 +137,19 @@ export const reportDraft = z.object({
 });
 export type ReportDraft = z.infer<typeof reportDraft>;
 
-/** Por qué no hay borrador: sin IA, con prisa o sin entender lo pedido. */
-export const REPORT_DRAFT_MISSES = ["unavailable", "too_fast", "not_understood"] as const;
+/**
+ * Por qué no hay borrador: sin IA, con prisa, sin entender lo pedido o porque lo
+ * escrito no es un reporte (un saludo, una pregunta de otra cosa).
+ */
+export const REPORT_DRAFT_MISSES = ["unavailable", "too_fast", "not_understood", "off_topic"] as const;
 export const reportDraftMiss = z.enum(REPORT_DRAFT_MISSES);
 export type ReportDraftMiss = z.infer<typeof reportDraftMiss>;
 
 export const reportDraftResponse = z.object({
   draft: reportDraft.nullable(),
   reason: reportDraftMiss.nullable(),
+  /** Lo que la IA le contesta a la persona, en una o dos frases. Solo texto. */
+  message: z.string().max(400).optional(),
 });
 export type ReportDraftResponse = z.infer<typeof reportDraftResponse>;
 

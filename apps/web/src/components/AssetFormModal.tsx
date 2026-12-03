@@ -18,6 +18,7 @@ import {
   listAssetPeople,
   updateAsset,
 } from "../api/assets";
+import { ApiRequestError } from "../api/client";
 import { areaKeys, listAreas } from "../api/tickets";
 import { useAuth } from "../auth/AuthContext";
 import { AssetPhotosField } from "./assets";
@@ -91,6 +92,8 @@ export function AssetFormModal({
   const { me } = useAuth();
   const [draft, setDraft] = useState<Draft>(() => draftOf(asset, me?.areaId ?? ""));
   const [error, setError] = useState<string | null>(null);
+  /** El servidor rechaza una serie repetida: se avisa debajo de su campo. */
+  const [serialError, setSerialError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
   // Cada apertura parte de los datos actuales; patrón de React para ajustar
@@ -103,6 +106,7 @@ export function AssetFormModal({
     if (open) {
       setDraft(draftOf(asset, me?.areaId ?? ""));
       setError(null);
+      setSerialError(null);
     }
   }
 
@@ -188,7 +192,12 @@ export function AssetFormModal({
       return updateAsset(asset.id, input);
     },
     onSuccess: onSaved,
-    onError: (cause) => setError(cause.message),
+    onError: (cause) => {
+      if (cause instanceof ApiRequestError && cause.code === "serial_taken") {
+        setError(null);
+        setSerialError(cause.message);
+      } else setError(cause.message);
+    },
   });
 
   const valid = draft.name.trim().length > 0 && draft.location.trim().length > 0 && draft.areaId !== "";
@@ -258,8 +267,20 @@ export function AssetFormModal({
         <Labeled label="Modelo">
           {(id) => <input id={id} value={draft.model} onChange={(e) => set("model", e.target.value)} className={INPUT} />}
         </Labeled>
-        <Labeled label="Número de serie">
-          {(id) => <input id={id} value={draft.serial} onChange={(e) => set("serial", e.target.value)} className={INPUT} />}
+        <Labeled label="Número de serie" error={serialError}>
+          {(id) => (
+            <input
+              id={id}
+              value={draft.serial}
+              onChange={(e) => {
+                set("serial", e.target.value);
+                setSerialError(null);
+              }}
+              aria-invalid={serialError ? true : undefined}
+              aria-describedby={serialError ? `${id}-error` : undefined}
+              className={serialError ? INPUT.replace("border-[var(--content-border)]", "border-red") : INPUT}
+            />
+          )}
         </Labeled>
         <Labeled label="Ubicación">
           {(id) => (
@@ -345,11 +366,13 @@ const INPUT =
 function Labeled({
   label,
   hint,
+  error,
   className = "",
   children,
 }: {
   label: string;
   hint?: string;
+  error?: string | null;
   className?: string;
   children: (id: string) => ReactNode;
 }) {
@@ -362,6 +385,11 @@ function Labeled({
         {hint && <span className="font-normal opacity-70">· {hint}</span>}
       </label>
       {children(id)}
+      {error && (
+        <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-red">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

@@ -306,6 +306,17 @@ router.get("/assets/people", async (req, res) => {
   });
 });
 
+
+async function assertUniqueSerial(serial: string | null | undefined, exceptId?: Types.ObjectId): Promise<void> {
+  const value = serial?.trim();
+  if (!value) return;
+  const taken = await Asset.exists({
+    serial: new RegExp(`^${escapeRegex(value)}$`, "i"),
+    ...(exceptId ? { _id: { $ne: exceptId } } : {}),
+  });
+  if (taken) throw new AppError(409, "serial_taken", "Ya hay un equipo con ese número de serie");
+}
+
 /**
  * Un equipo no se compra en el futuro, y su garantía no puede vencer antes de
  * comprarlo. "Hoy" es el día de la empresa, no el del servidor.
@@ -333,6 +344,7 @@ router.post("/assets", validateBody(createAssetInput), async (req, res) => {
   }
   await assertReferences(input);
   await assertDates(input.purchaseDate, input.warrantyUntil);
+  await assertUniqueSerial(input.serial);
   await assertWithinLimit("assets");
 
   const _id = new Types.ObjectId();
@@ -394,6 +406,7 @@ router.patch("/assets/:id", validateBody(updateAssetInput), async (req, res) => 
     input.purchaseDate === undefined ? asset.purchaseDate : input.purchaseDate,
     input.warrantyUntil === undefined ? asset.warrantyUntil : input.warrantyUntil,
   );
+  await assertUniqueSerial(input.serial, asset._id);
   const { photoIds, ...fields } = input;
 
   const $set: Record<string, unknown> = {};

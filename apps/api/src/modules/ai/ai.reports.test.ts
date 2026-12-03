@@ -196,6 +196,47 @@ describe("reportes a partir de una descripción", () => {
     expect(body).toEqual({ draft: null, reason: "not_understood" });
   });
 
+  it("a lo que no es un reporte contesta con amabilidad, sin armar nada", async () => {
+    const stub = new StubAiProvider({
+      understood: false,
+      intent: "off_topic",
+      reply: "¡Hola! Solo puedo armar reportes; prueba con «cómo vamos este mes».",
+      widgets: [{ chart: "kpi", measures: [{ key: "created" }] }],
+    });
+    setAiProvider(stub);
+
+    const { body } = await draftAs(fixture.users.supIt.email, "hola");
+    expect(body).toEqual({
+      draft: null,
+      reason: "off_topic",
+      message: "¡Hola! Solo puedo armar reportes; prueba con «cómo vamos este mes».",
+    });
+    // La instrucción enseña a reconocerlo y a entender cómo habla la gente.
+    const instruction = stub.requests[0]!.instruction;
+    expect(instruction).toContain("off_topic");
+    expect(instruction).toContain("cómo vamos");
+  });
+
+  it("acompaña el borrador con la frase de la IA", async () => {
+    setAiProvider(new StubAiProvider({ ...marchReply, intent: "report", reply: "Listo, te armé marzo." }));
+    const { body } = await draftAs(fixture.users.supIt.email, "como nos fue en marzo");
+    expect(body.draft).not.toBeNull();
+    expect(body.message).toBe("Listo, te armé marzo.");
+  });
+
+  it("si el modelo creyó armar algo pero nada era válido, no repite su «listo»", async () => {
+    setAiProvider(
+      new StubAiProvider({
+        understood: true,
+        intent: "report",
+        reply: "Listo, te armé el reporte.",
+        widgets: [{ chart: "kpi", measures: [{ key: "inventada" }] }],
+      }),
+    );
+    const { body } = await draftAs(fixture.users.supIt.email, "lo de siempre");
+    expect(body).toEqual({ draft: null, reason: "not_understood" });
+  });
+
   it("si Gemini falla, lo trata como «no disponible», no como que no entendió", async () => {
     setAiProvider(new StubAiProvider(null));
     const { body } = await draftAs(fixture.users.supIt.email, "tickets creados en marzo");
